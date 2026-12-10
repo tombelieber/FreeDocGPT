@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="260" viewBox="0 0 960 260" fill="none">
+  <title>FreeDocGPT On-Device Hybrid RAG Pipeline</title>
+  <rect width="960" height="260" rx="16" fill="#0F172A"/>
+  <rect x="1" y="1" width="958" height="258" rx="15" stroke="#1E293B" stroke-width="2"/>
+  <text x="32" y="40" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="15.5" font-weight="700" letter-spacing="0.4">ON-DEVICE HYBRID RAG PIPELINE · ZERO CLOUD · ZERO API KEYS</text>
+
+  <rect x="32" y="64" width="212" height="164" rx="12" fill="#172033" stroke="#334155" stroke-width="1.5"/>
+  <text x="48" y="92" fill="#60A5FA" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">01 · INGEST &amp; DEDUP</text>
+  <text x="48" y="118" fill="#F1F5F9" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600">documents/*</text>
+  <text x="48" y="142" fill="#94A3B8" font-family="system-ui, sans-serif" font-size="12">• PDF, DOCX, MD, CSV, HTML</text>
+  <text x="48" y="164" fill="#94A3B8" font-family="system-ui, sans-serif" font-size="12">• PyMuPDF + pdfplumber</text>
+  <text x="48" y="186" fill="#94A3B8" font-family="system-ui, sans-serif" font-size="12">• Tiktoken / char chunking</text>
+  <text x="48" y="208" fill="#94A3B8" font-family="system-ui, sans-serif" font-size="12">• xxHash + Faiss dedup</text>
+
+  <path d="M244 146H276" stroke="#3B82F6" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M269 139L278 146L269 153" stroke="#3B82F6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="284" y="64" width="248" height="164" rx="12" fill="#172138" stroke="#3B82F6" stroke-width="1.5"/>
+  <text x="300" y="92" fill="#93C5FD" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">02 · HYBRID RETRIEVAL</text>
+  <text x="300" y="118" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600">Tantivy BM25 + LanceDB</text>
+  <text x="300" y="142" fill="#CBD5E1" font-family="system-ui, sans-serif" font-size="12">• Rust Tantivy keyword search</text>
+  <text x="300" y="164" fill="#CBD5E1" font-family="system-ui, sans-serif" font-size="12">• Ollama embeddinggemma:300m</text>
+  <text x="300" y="186" fill="#CBD5E1" font-family="system-ui, sans-serif" font-size="12">• Reciprocal Rank Fusion (RRF)</text>
+  <text x="300" y="208" fill="#CBD5E1" font-family="system-ui, sans-serif" font-size="12">• Optional cross-encoder rerank</text>
+
+  <path d="M532 146H564" stroke="#F43F5E" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M557 139L566 146L557 153" stroke="#F43F5E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="572" y="64" width="356" height="164" rx="12" fill="#231926" stroke="#F43F5E" stroke-width="1.5"/>
+  <text x="588" y="92" fill="#FB7185" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">03 · LOCAL GENERATION &amp; UI</text>
+  <text x="588" y="118" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="13.5" font-weight="600">Ollama (gpt-oss:20b / llava:7b) + Streamlit</text>
+  <text x="588" y="142" fill="#E2E8F0" font-family="system-ui, sans-serif" font-size="12">• Grounded answers with inline source citations</text>
+  <text x="588" y="164" fill="#E2E8F0" font-family="system-ui, sans-serif" font-size="12">• Vision Q&amp;A for PDF figures &amp; tables (optional LLaVA)</text>
+  <text x="588" y="186" fill="#E2E8F0" font-family="system-ui, sans-serif" font-size="12">• Live metrics: TTFT, response time, tokens/sec</text>
+  <text x="588" y="208" fill="#E2E8F0" font-family="system-ui, sans-serif" font-size="12">• 5 UI languages: EN · 繁中 · 简中 · ES · JA</text>
+</svg>

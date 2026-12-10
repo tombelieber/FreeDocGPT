@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="112" viewBox="0 0 520 112" fill="none">
+  <title>FreeDocGPT</title>
+  <rect x="8" y="16" width="80" height="80" rx="20" fill="#0F172A"/>
+  <path d="M24 38C24 34 32 32 48 38C64 32 72 34 72 38V74C72 74 64 70 48 76C32 70 24 74 24 74V38Z" stroke="#3B82F6" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="48" cy="54" r="11" fill="#F43F5E"/>
+  <circle cx="43.5" cy="54" r="1.8" fill="#FFF"/>
+  <circle cx="48" cy="54" r="1.8" fill="#FFF"/>
+  <circle cx="52.5" cy="54" r="1.8" fill="#FFF"/>
+  <text x="108" y="68" fill="#0F172A" font-family="system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="46" font-weight="800" letter-spacing="-1.4">FREEDOC<tspan fill="#E11D48">GPT</tspan></text>
+  <text x="110" y="92" fill="#2563EB" font-family="ui-monospace, SFMono-Regular, monospace" font-size="13.5" font-weight="700" letter-spacing="1.7">100% LOCAL RAG · OLLAMA + BM25 + VECTORS</text>
+</svg>
