@@ -104,7 +104,7 @@ class ChunkDeduplicator:
             
             if content_hash not in seen_hashes:
                 seen_hashes.add(content_hash)
-                chunk_data['content_hash'] = content_hash
+                chunk_data.setdefault('content_hash', content_hash)  # Preserve the source file fingerprint.
                 unique_chunks.append(chunk_data)
             else:
                 logger.debug(f"Removed duplicate chunk with hash {content_hash}")

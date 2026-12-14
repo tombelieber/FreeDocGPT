@@ -1,10 +1,19 @@
 name: CodeQL
 on:
   pull_request:
+  push:
+    branches: [main]
   schedule: [{ cron: "0 3 * * 1" }]
+permissions:
+  contents: read
+  security-events: write
+  actions: read
 jobs:
   analyze:
-    uses: github/codeql-action/.github/workflows/codeql.yml@v3
-    with:
-      languages: python
-
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: python
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4

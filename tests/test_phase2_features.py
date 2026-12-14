@@ -81,7 +81,7 @@ print("\n3. Testing Async/Batch Processing...")
 try:
     from src.core.async_processor import AsyncDocumentProcessor, BatchEmbeddingProcessor
     
-    async def test_async():
+    async def exercise_async_batch():
         processor = AsyncDocumentProcessor(io_workers=2, compute_workers=4)
         
         # Create test files
@@ -108,7 +108,7 @@ try:
         return len(results) == 3 and all(r.success for r in results)
     
     # Run async test
-    success = asyncio.run(test_async())
+    success = asyncio.run(exercise_async_batch())
     assert success, "Async processing failed"
     
     print("✅ Async/batch processing working")

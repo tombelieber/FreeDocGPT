@@ -1,0 +1,50 @@
+{
+  "budgets": {
+    "checkFastSec": 1,
+    "typecheckSec": 3,
+    "unitTestsSec": 8,
+    "e2eTotalSec": 60
+  },
+  "privacy": {
+    "enabled": true
+  },
+  "commands": {
+    "test": "python3 -m pytest -q"
+  },
+  "affectedRoutes": [
+    {
+      "pattern": "**/*.md",
+      "checks": [
+        "lint"
+      ]
+    },
+    {
+      "pattern": "**/*test*",
+      "checks": [
+        "lint",
+        "test"
+      ],
+      "shards": [
+        "unit"
+      ]
+    }
+  ],
+  "shards": {
+    "unit": [
+      "python3 -m unittest discover -s tests -p test_i18n_hook.py"
+    ],
+    "integration": [
+      "python3 -m pytest -q tests/test_incremental_indexing.py"
+    ]
+  },
+  "allowedCloudWorkflows": [
+    "ci.yml",
+    "codeql.yml"
+  ],
+  "sizeRatchetOverrides": {
+    "src/ui/chat_interface.py": 878,
+    "src/ui/i18n.py": 1624,
+    "src/ui/settings_panel.py": 649,
+    "src/ui/sidebar.py": 831
+  }
+}
