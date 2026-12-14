@@ -239,6 +239,8 @@ class DocumentIndexer:
         if all_docs:
             # Apply content-based deduplication
             if self.settings.dedup_enabled and self.deduplicator:
+                # A previous batch may contain vectors for chunks just removed.
+                self.deduplicator.reset()
                 all_docs = self.deduplicator.deduplicate_by_content(all_docs)
             
             self._index_chunks(all_docs, doc_stats, auto_detect, len(files_to_index))

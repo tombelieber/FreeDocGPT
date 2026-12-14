@@ -8,8 +8,8 @@ import os
 import time
 from pathlib import Path
 import tempfile
-import shutil
-from datetime import datetime
+import hashlib
+from unittest.mock import patch
 
 # Set up environment
 os.environ["STREAMLIT_SERVER_HEADLESS"] = "true"
@@ -33,21 +33,22 @@ def modify_file(path: Path, new_content: str):
         f.write(new_content)
     print(f"  ✓ Modified: {path.name}")
 
+class LocalEmbeddings:
+    """Exercise real indexing without requiring an Ollama server."""
+    model_name = "test-shake768"
+
+    def embed_texts(self, texts):
+        return [[v / 128 - 1 for v in hashlib.shake_256(text.encode()).digest(768)] for text in texts]
+
+
 def test_incremental_indexing():
-    """Test incremental indexing with change detection."""
-    print("\n🔍 INCREMENTAL INDEXING TEST")
-    print("=" * 60)
-    
-    # Initialize components
-    settings = get_settings()
-    db_manager = DatabaseManager()
-    indexer = DocumentIndexer(db_manager=db_manager)
-    
-    # Create a temporary test directory
-    test_dir = Path("documents/test_incremental")
-    test_dir.mkdir(parents=True, exist_ok=True)
-    
-    try:
+    with tempfile.TemporaryDirectory() as folder, patch.multiple(
+        get_settings(), db_dir=str(Path(folder) / "db"), documents_folder=str(Path(folder) / "documents")
+    ):
+        db_manager = DatabaseManager()
+        indexer = DocumentIndexer(db_manager=db_manager, embedding_service=LocalEmbeddings())
+        test_dir = Path(folder) / "documents"
+        test_dir.mkdir()
         # Step 1: Create initial test files
         print("\n1️⃣ Creating initial test files...")
         test_files = [
@@ -63,8 +64,8 @@ def test_incremental_indexing():
         print("\n2️⃣ Initial indexing (should index all 3 files)...")
         print("-" * 40)
         
-        # Clear any existing index
-        db_manager.clear_index()
+        # Require a fresh, isolated index
+        assert not indexer.incremental_indexer.get_indexed_files()
         
         # Index the files
         files = list(test_dir.glob("*"))
@@ -72,6 +73,8 @@ def test_incremental_indexing():
         
         # Get indexed documents
         indexed = indexer.incremental_indexer.get_indexed_files()
+        assert set(indexed) == {"doc1.txt", "doc2.md", "doc3.txt"}
+        assert indexer.incremental_indexer.filter_changed_files(files) == ([], [])
         print(f"\nIndexed files: {len(indexed)}")
         for source in indexed:
             print(f"  - {source}")
@@ -95,18 +98,14 @@ def test_incremental_indexing():
         
         # Verify final state
         indexed = indexer.incremental_indexer.get_indexed_files()
+        assert set(indexed) == {"doc1.txt", "doc2.md", "doc3.txt", "doc4.txt"}
+        assert indexer.incremental_indexer.filter_changed_files(files) == ([], [])
+        assert indexed["doc1.txt"]["content_hash"] == indexer.hasher.file_hash(test_files[0][0])[0]
         print(f"\nFinal indexed files: {len(indexed)}")
         for source, info in indexed.items():
             print(f"  - {source}: {info['chunk_count']} chunks")
         
         print("\n✅ Incremental indexing test completed successfully!")
         
-    finally:
-        # Cleanup
-        print("\n🧹 Cleaning up test files...")
-        if test_dir.exists():
-            shutil.rmtree(test_dir)
-        print("  ✓ Test directory removed")
-
 if __name__ == "__main__":
     test_incremental_indexing()
