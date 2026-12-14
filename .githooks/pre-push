@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+python3 -m unittest discover -s tests -p test_i18n_hook.py
+python3 scripts/check_ui_i18n.py --baseline .i18n/i18n_ui_baseline.txt --enforce
