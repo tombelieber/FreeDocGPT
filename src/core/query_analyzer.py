@@ -4,10 +4,17 @@ Analyzes user queries to determine relevant document types and keywords.
 """
 
 import logging
-from typing import Dict, List, Optional, Set
+from typing import List, Optional, TypedDict
 import ollama
 
 logger = logging.getLogger(__name__)
+
+
+class QueryAnalysis(TypedDict):
+    keywords: list[str]
+    search_scope: str
+    doc_type_hint: str | None
+    temporal_hint: str | None
 
 
 class QueryAnalyzer:
@@ -64,7 +71,7 @@ Keywords:"""
             logger.warning(f"Keyword extraction failed: {e}")
             # Fallback: simple extraction of capitalized words
             words = sample.split()
-            keywords = []
+            keywords: list[str] = []
             for word in words:
                 if word[0].isupper() and len(word) > 3:
                     keywords.append(word.lower())
@@ -72,7 +79,7 @@ Keywords:"""
                     break
             return keywords
     
-    def analyze_query(self, query: str) -> Dict:
+    def analyze_query(self, query: str) -> QueryAnalysis:
         """
         Analyze a query to determine search parameters.
         
@@ -112,8 +119,7 @@ Keywords:"""
             keywords.extend(['requirement', 'product', 'feature'])
         
         # Remove duplicates while preserving order
-        seen = set()
-        keywords = [k for k in keywords if not (k in seen or seen.add(k))][:8]
+        keywords = list(dict.fromkeys(keywords))[:8]
         
         # Simple heuristic for search scope based on query length and specificity
         query_words = query.split()

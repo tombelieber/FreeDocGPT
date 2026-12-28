@@ -4,7 +4,7 @@ Uses cross-encoder models for more accurate relevance scoring.
 """
 
 import logging
-from typing import List, Tuple, Optional, Dict, Any
+from typing import List, Tuple, Optional, Dict, Any, Literal, Protocol, overload
 from sentence_transformers import CrossEncoder
 import numpy as np
 import time
@@ -12,9 +12,15 @@ import time
 logger = logging.getLogger(__name__)
 
 
+class _TextPredictor(Protocol):
+    def predict(self, inputs: list[tuple[str, str]], /) -> np.ndarray: ...
+
+
 class Reranker:
     """Advanced reranking with cross-encoder models."""
     
+    model: _TextPredictor | None
+
     # Model recommendations for different use cases
     MODEL_RECOMMENDATIONS = {
         "fast": "cross-encoder/ms-marco-MiniLM-L-6-v2",  # 22M params, fastest
@@ -51,6 +57,24 @@ class Reranker:
             logger.error(f"Failed to initialize reranker: {e}")
             self.model = None
     
+    @overload
+    def rerank(
+        self, query: str, documents: list[str], top_k: int | None = None,
+        return_scores: Literal[False] = False, batch_size: int = 32,
+    ) -> list[str]: ...
+
+    @overload
+    def rerank(
+        self, query: str, documents: list[str], top_k: int | None = None,
+        *, return_scores: Literal[True], batch_size: int = 32,
+    ) -> list[tuple[str, float]]: ...
+
+    @overload
+    def rerank(
+        self, query: str, documents: list[str], top_k: int | None,
+        return_scores: bool, batch_size: int = 32,
+    ) -> list[tuple[str, float]] | list[str]: ...
+
     def rerank(
         self,
         query: str,
@@ -73,19 +97,20 @@ class Reranker:
             List of (document, score) tuples if return_scores=True, else list of documents
         """
         if not self.model or not documents:
-            return documents if not return_scores else [(doc, 0.0) for doc in documents]
+            selected = documents[:top_k]
+            return selected if not return_scores else [(doc, 0.0) for doc in selected]
         
         start_time = time.time()
         
         # Create query-document pairs
-        pairs = [[query, doc] for doc in documents]
+        pairs = [(query, doc) for doc in documents]
         
         # Score in batches for better performance
-        all_scores = []
+        all_scores: list[float] = []
         for i in range(0, len(pairs), batch_size):
             batch = pairs[i:i + batch_size]
             batch_scores = self.model.predict(batch)
-            all_scores.extend(batch_scores)
+            all_scores.extend(np.asarray(batch_scores, dtype=float).reshape(-1).tolist())
         
         scores = np.array(all_scores)
         
@@ -97,10 +122,11 @@ class Reranker:
             sorted_indices = sorted_indices[:top_k]
         
         # Prepare results
+        indices = [int(index) for index in sorted_indices]
         if return_scores:
-            results = [(documents[i], float(scores[i])) for i in sorted_indices]
+            results = [(documents[i], float(scores[i])) for i in indices]
         else:
-            results = [documents[i] for i in sorted_indices]
+            results = [documents[i] for i in indices]
         
         rerank_time = time.time() - start_time
         logger.debug(f"Reranked {len(documents)} documents in {rerank_time:.3f}s")
@@ -129,7 +155,7 @@ class Reranker:
             List of reranked document dictionaries with added 'rerank_score'
         """
         if not self.model or not documents:
-            return documents
+            return documents[:top_k]
         
         # Extract texts for reranking
         texts = [doc.get(text_key, "") for doc in documents]
@@ -141,7 +167,7 @@ class Reranker:
         text_to_score = {text: score for text, score in reranked}
         
         # Add scores to documents and sort
-        scored_docs = []
+        scored_docs: list[dict[str, Any]] = []
         for doc in documents:
             doc_copy = doc.copy()
             doc_copy['rerank_score'] = text_to_score.get(doc.get(text_key, ""), 0.0)
@@ -173,7 +199,7 @@ class Reranker:
         Returns:
             List of reranked document lists
         """
-        results = []
+        results: list[list[str]] = []
         for query, documents in zip(queries, documents_list):
             reranked = self.rerank(query, documents, top_k=top_k)
             results.append(reranked)
@@ -238,7 +264,7 @@ class HybridReranker:
             initial_scores = [0.0] * len(documents)
         
         # Combine scores
-        combined_scores = []
+        combined_scores: list[float] = []
         for i, doc in enumerate(documents):
             score = (weight_cross_encoder * ce_scores[i] + 
                     weight_initial * initial_scores[i])
@@ -259,14 +285,14 @@ class HybridReranker:
         if not scores:
             return scores
         
-        scores = np.array(scores)
-        min_score = scores.min()
-        max_score = scores.max()
+        values = np.array(scores)
+        min_score = values.min()
+        max_score = values.max()
         
         if max_score == min_score:
             return [0.5] * len(scores)
         
-        normalized = (scores - min_score) / (max_score - min_score)
+        normalized = (values - min_score) / (max_score - min_score)
         return normalized.tolist()
 
 
@@ -292,7 +318,7 @@ class RerankerEvaluator:
         Returns:
             Dictionary with latency statistics
         """
-        latencies = []
+        latencies: list[float] = []
         
         for _ in range(iterations):
             start = time.time()
@@ -300,12 +326,12 @@ class RerankerEvaluator:
             latencies.append(time.time() - start)
         
         return {
-            "mean_latency": np.mean(latencies),
-            "std_latency": np.std(latencies),
-            "min_latency": np.min(latencies),
-            "max_latency": np.max(latencies),
-            "p50_latency": np.percentile(latencies, 50),
-            "p95_latency": np.percentile(latencies, 95)
+            "mean_latency": float(np.mean(latencies)),
+            "std_latency": float(np.std(latencies)),
+            "min_latency": float(np.min(latencies)),
+            "max_latency": float(np.max(latencies)),
+            "p50_latency": float(np.percentile(latencies, 50)),
+            "p95_latency": float(np.percentile(latencies, 95))
         }
     
     @staticmethod
@@ -313,7 +339,7 @@ class RerankerEvaluator:
         query: str,
         documents: List[str],
         models: List[str] = ["fast", "balanced", "accurate"]
-    ) -> Dict[str, Dict]:
+    ) -> Dict[str, Dict[str, object]]:
         """
         Compare different reranker models.
         
@@ -325,7 +351,7 @@ class RerankerEvaluator:
         Returns:
             Comparison results
         """
-        results = {}
+        results: dict[str, dict[str, object]] = {}
         
         for model_name in models:
             reranker = Reranker(model_name)
