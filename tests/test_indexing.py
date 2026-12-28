@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Test script to verify document indexing fixes."""
 
-import os
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
+from typing import Generator
+from unittest.mock import patch
 import sys
 from pathlib import Path
 
@@ -10,22 +13,31 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.config import get_settings
 from src.core import DocumentIndexer, DatabaseManager
+from tests.test_incremental_indexing import LocalEmbeddings
 
 
-def test_document_scanning():
+@contextmanager
+def sandbox() -> Generator[DocumentIndexer, None, None]:
+    """Never clear an existing database or write fixtures into a user's documents."""
+    with TemporaryDirectory() as root, patch.multiple(
+        get_settings(), db_dir=str(Path(root) / "db"), documents_folder=str(Path(root) / "docs")
+    ):
+        yield DocumentIndexer(db_manager=DatabaseManager(), embedding_service=LocalEmbeddings())
+
+
+def scan_fixtures(indexer: DocumentIndexer) -> list[Path]:
     """Test that all documents are found including markdown files."""
     print("=" * 60)
     print("Testing Document Scanning")
     print("=" * 60)
     
     settings = get_settings()
-    indexer = DocumentIndexer()
     
     # Create test documents if they don't exist
     docs_folder = settings.get_documents_path()
     
     # Create test files
-    test_files = [
+    test_files: list[tuple[str, str | bytes]] = [
         ("test1.docx", b"Test DOCX content"),
         ("test2.pdf", b"Test PDF content"),
         ("test3.md", "# Test Markdown\nThis is a test"),
@@ -70,40 +82,25 @@ def test_document_scanning():
     return found_files
 
 
-def test_document_name_preservation():
-    """Test that document names are preserved correctly."""
-    print("\n" + "=" * 60)
-    print("Testing Document Name Preservation")
-    print("=" * 60)
-    
-    db_manager = DatabaseManager()
-    
-    # Clear existing index
-    print("\nClearing existing index...")
-    db_manager.clear_index()
-    
-    # Index documents
-    indexer = DocumentIndexer(db_manager=db_manager)
-    files = indexer.scan_documents_folder()
-    
-    if files:
-        print(f"\nIndexing {len(files)} documents...")
-        # Note: We can't actually index without embeddings model running
-        # but we can verify the file names are correct
-        
-        settings = get_settings()
-        docs_folder = settings.get_documents_path()
-        
-        print("\nDocument names that will be stored:")
-        for f in files[:5]:  # Show first 5
-            try:
-                rel_path = f.relative_to(docs_folder)
-                print(f"  - Original: {f.name}")
-                print(f"    Stored as: {rel_path}")
-            except ValueError:
-                print(f"  - {f.name}")
-    
-    print(f"\n✅ Document name preservation test passed!")
+def test_document_scanning() -> None:
+    with sandbox() as indexer:
+        scan_fixtures(indexer)
+
+
+def test_document_name_preservation() -> None:
+    """Index supported text fixtures and verify the stored paths and explicit reset."""
+    with sandbox() as indexer:
+        files = [path for path in scan_fixtures(indexer) if path.suffix in {".md", ".txt"}]
+        result = indexer.index_documents(files, auto_detect=False)
+        assert result.ok
+        assert set(indexer.incremental_indexer.get_indexed_files()) == {
+            "test3.md", "test4.txt", "subfolder/test_sample.md"
+        }
+        assert indexer.db_manager.clear_index()
+        assert not indexer.incremental_indexer.get_indexed_files()
+        assert indexer.index_documents(files, auto_detect=False).ok
+        assert len(indexer.incremental_indexer.get_indexed_files()) == len(files)
+    print("✅ Document name preservation test passed!")
 
 
 def main():
@@ -113,7 +110,7 @@ def main():
     
     try:
         # Test 1: Document scanning
-        found_files = test_document_scanning()
+        test_document_scanning()
         
         # Test 2: Name preservation
         test_document_name_preservation()

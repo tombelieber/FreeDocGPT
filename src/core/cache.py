@@ -4,13 +4,17 @@ Uses diskcache for persistent caching with size limits.
 """
 
 import logging
-from typing import Optional, List, Dict, Any, Tuple
+from typing import TYPE_CHECKING, Optional, List, Dict, Any, Tuple
 from pathlib import Path
 import xxhash
-import pickle
-import time
 from diskcache import Cache
 import numpy as np
+
+from .embeddings import EmbeddingProvider
+from .search_types import SearchResult
+
+if TYPE_CHECKING:
+    from .search import SearchService
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +116,8 @@ class EmbeddingCache:
         Returns:
             Tuple of (cached embeddings dict, indices of cache misses)
         """
-        cached = {}
-        missing_indices = []
+        cached: dict[int, list[float]] = {}
+        missing_indices: list[int] = []
         
         for i, text in enumerate(texts):
             embedding = self.get(text, model)
@@ -211,7 +215,7 @@ class SearchResultCache:
         k: int,
         search_mode: str,
         alpha: float
-    ) -> Optional[Tuple[Any, Dict]]:
+    ) -> Optional[SearchResult]:
         """
         Get search results from cache.
         
@@ -246,7 +250,7 @@ class SearchResultCache:
         k: int,
         search_mode: str,
         alpha: float,
-        results: Tuple[Any, Dict],
+        results: SearchResult,
         ttl: Optional[int] = None
     ):
         """
@@ -278,7 +282,7 @@ class SearchResultCache:
         """
         # Since diskcache doesn't support pattern matching directly,
         # we need to iterate through keys
-        keys_to_delete = []
+        keys_to_delete: list[str] = []
         for key in self.cache:
             if pattern in str(key):
                 keys_to_delete.append(key)
@@ -313,7 +317,7 @@ class CachedEmbeddingService:
     
     def __init__(
         self,
-        embedding_service,
+        embedding_service: EmbeddingProvider,
         cache: Optional[EmbeddingCache] = None
     ):
         """
@@ -325,7 +329,9 @@ class CachedEmbeddingService:
         """
         self.embedding_service = embedding_service
         self.cache = cache or EmbeddingCache()
-        self.model_name = getattr(embedding_service, 'model_name', 'default')
+        self.model_name: str = getattr(
+            embedding_service, "model_name", getattr(embedding_service, "model", "default")
+        )
     
     def embed_query(self, query: str) -> Optional[List[float]]:
         """
@@ -339,16 +345,13 @@ class CachedEmbeddingService:
         """
         # Check cache first
         embedding = self.cache.get(query, self.model_name)
-        if embedding is not None:
+        if embedding is not None and self._valid_vector(embedding):
             return embedding
-        
-        # Generate embedding
+
         embedding = self.embedding_service.embed_query(query)
-        
-        # Cache the result
-        if embedding is not None:
-            self.cache.set(query, embedding, self.model_name)
-        
+        if embedding is None or not self._valid_vector(embedding):
+            return None
+        self.cache.set(query, embedding, self.model_name)
         return embedding
     
     def embed_texts(self, texts: List[str]) -> List[List[float]]:
@@ -361,36 +364,27 @@ class CachedEmbeddingService:
         Returns:
             List of embeddings
         """
-        # Check cache for all texts
-        cached_embeddings, missing_indices = self.cache.get_batch(texts, self.model_name)
-        
-        # If all are cached, return them
-        if not missing_indices:
-            return [cached_embeddings[i] for i in range(len(texts))]
-        
-        # Generate embeddings for missing texts
-        missing_texts = [texts[i] for i in missing_indices]
-        new_embeddings = self.embedding_service.embed_texts(missing_texts)
-        
-        # Cache new embeddings
-        if new_embeddings:
-            self.cache.set_batch(missing_texts, new_embeddings, self.model_name)
-        
-        # Combine cached and new embeddings
-        result = []
-        new_idx = 0
-        for i in range(len(texts)):
-            if i in cached_embeddings:
-                result.append(cached_embeddings[i])
-            else:
-                if new_idx < len(new_embeddings):
-                    result.append(new_embeddings[new_idx])
-                    new_idx += 1
-                else:
-                    result.append(None)
-        
-        return result
-    
+        cached, missing = self.cache.get_batch(texts, self.model_name)
+        # Never persist a malformed or partial response. It would poison every retry.
+        missing.extend(i for i, vector in cached.items() if not self._valid_vector(vector))
+        if missing:
+            missing_texts = [texts[i] for i in missing]
+            generated = self.embedding_service.embed_texts(missing_texts)
+            if len(generated) != len(missing) or not all(self._valid_vector(v) for v in generated):
+                raise ValueError("Embedding provider returned invalid or incomplete vectors")
+            self.cache.set_batch(missing_texts, generated, self.model_name)
+            cached.update(zip(missing, generated))
+        return [cached[i] for i in range(len(texts))]
+
+    @staticmethod
+    def _valid_vector(vector: list[float]) -> bool:
+        """Check the fixed-width LanceDB vector schema before caching."""
+        try:
+            values = np.asarray(vector, dtype=np.float32)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return values.shape == (768,) and bool(np.isfinite(values).all()) and bool(values.any())
+
     def get_cache_stats(self) -> Dict[str, Any]:
         """Get cache statistics."""
         return self.cache.get_stats()
@@ -405,7 +399,7 @@ class CachedSearchService:
     
     def __init__(
         self,
-        search_service,
+        search_service: "SearchService",
         cache: Optional[SearchResultCache] = None
     ):
         """
@@ -425,7 +419,7 @@ class CachedSearchService:
         search_mode: str = "hybrid",
         alpha: float = 0.5,
         use_cache: bool = True
-    ) -> Tuple[Any, Dict]:
+    ) -> SearchResult:
         """
         Search with caching.
         
@@ -509,7 +503,7 @@ class CacheManager:
     
     def get_stats(self) -> Dict[str, Any]:
         """Get statistics for all caches."""
-        stats = {}
+        stats: dict[str, dict[str, Any]] = {}
         
         if self.embedding_cache:
             stats['embedding_cache'] = self.embedding_cache.get_stats()

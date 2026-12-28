@@ -4,17 +4,23 @@ Uses K-means for lightweight semantic clustering of documents.
 """
 
 import logging
-from typing import List, Dict, Optional, Tuple
+from typing import List, Optional, Protocol, SupportsFloat, Tuple
 import numpy as np
 from sklearn.cluster import KMeans
-from sklearn.metrics import silhouette_score
+from sklearn import metrics
 
 logger = logging.getLogger(__name__)
+
+
+class _ClusterMetrics(Protocol):
+    def silhouette_score(self, X: np.ndarray, labels: np.ndarray) -> SupportsFloat: ...
 
 
 class DocumentClusterer:
     """Handles document clustering for smart search optimization."""
     
+    _metrics: _ClusterMetrics = metrics
+
     def __init__(self, n_clusters: Optional[int] = None, min_clusters: int = 3, max_clusters: int = 10):
         """
         Initialize the document clusterer.
@@ -27,8 +33,8 @@ class DocumentClusterer:
         self.n_clusters = n_clusters
         self.min_clusters = min_clusters
         self.max_clusters = max_clusters
-        self.kmeans = None
-        self.cluster_centers = None
+        self.kmeans: KMeans | None = None
+        self.cluster_centers: np.ndarray | None = None
         
     def determine_optimal_clusters(self, embeddings: np.ndarray) -> int:
         """
@@ -60,7 +66,7 @@ class DocumentClusterer:
             try:
                 kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
                 labels = kmeans.fit_predict(embeddings)
-                score = silhouette_score(embeddings, labels)
+                score = float(self._metrics.silhouette_score(embeddings, labels))
                 
                 if score > best_score:
                     best_score = score
@@ -115,7 +121,7 @@ class DocumentClusterer:
         Returns:
             Tuple of (cluster_ids, distances_to_centroids)
         """
-        if self.kmeans is None:
+        if self.kmeans is None or self.cluster_centers is None:
             # No clustering available, return defaults
             return np.zeros(len(embeddings), dtype=int), np.zeros(len(embeddings))
         
@@ -156,7 +162,7 @@ class DocumentClusterer:
         
         return nearest_indices.tolist()
     
-    def get_cluster_info(self) -> Dict:
+    def get_cluster_info(self) -> dict[str, int | str | float | None]:
         """
         Get information about the clusters.
         

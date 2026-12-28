@@ -6,229 +6,164 @@ Tests Tantivy, xxHash, Faiss, and hybrid search functionality
 
 import time
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Generator
+from unittest.mock import patch
 
-# Test imports
-def test_dependencies():
-    """Test that all Phase 1 dependencies are installed."""
-    print("Testing Phase 1 dependencies...")
-    
-    try:
-        import tantivy
-        print("✅ Tantivy installed successfully")
-    except ImportError as e:
-        print(f"❌ Tantivy not found: {e}")
-        return False
-    
-    try:
-        import xxhash
-        print("✅ xxHash installed successfully")
-    except ImportError as e:
-        print(f"❌ xxHash not found: {e}")
-        return False
-    
-    try:
-        import faiss
-        print("✅ Faiss-CPU installed successfully")
-    except ImportError as e:
-        print(f"❌ Faiss not found: {e}")
-        return False
-    
-    return True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.config import get_settings
+from src.core import DatabaseManager, DocumentIndexer, SearchService
+from src.core.database import ChunkRow
+from tests.test_incremental_indexing import LocalEmbeddings
 
 
-def test_arm64_optimization():
-    """Verify ARM64 optimizations are working."""
+@contextmanager
+def indexed_service() -> Generator[SearchService, None, None]:
+    with TemporaryDirectory() as root, patch.multiple(
+        get_settings(), db_dir=str(Path(root) / "db"), documents_folder=str(Path(root) / "docs")
+    ):
+        db = DatabaseManager()
+        provider = LocalEmbeddings()
+        indexer = DocumentIndexer(db_manager=db, embedding_service=provider)
+        path = get_settings().get_documents_path() / "sample.txt"
+        path.write_text("Machine learning with Python")
+        assert indexer.index_documents([path], auto_detect=False).ok
+        yield SearchService(db_manager=db, embedding_service=provider)
+
+
+def test_dependencies() -> None:
+    """The native extensions must import and expose the APIs used for indexing."""
+    import faiss
+    import tantivy
+    import xxhash
+
+    assert tantivy.Index
+    assert xxhash.xxh64
+    assert faiss.IndexFlatIP
+
+
+def test_native_search() -> None:
+    """Exercise the native build on both ARM64 Macs and Linux CI workers."""
+    import faiss
+    import numpy as np
+
+    vectors = np.eye(3, dtype=np.float32)
+    index = faiss.IndexFlatIP(3)
+    index.add(vectors)
+    scores, matches = index.search(vectors, 1)
+    assert matches.ravel().tolist() == [0, 1, 2]
+    assert scores.ravel().tolist() == [1.0, 1.0, 1.0]
+
+
+def check_arm64_optimization() -> None:
+    """The standalone M1 benchmark additionally requires an ARM64 host."""
     import platform
-    
-    print("\nTesting ARM64 optimizations...")
+
     arch = platform.machine()
     print(f"Architecture: {arch}")
-    
-    if arch == "arm64":
-        print("✅ Running on ARM64 (M1/M2 Mac)")
-        return True
-    else:
-        print(f"⚠️ Not running on ARM64: {arch}")
-        return False
+    assert arch == "arm64"
+    test_native_search()
 
 
-def test_tantivy_index():
-    """Test Tantivy index creation and search."""
-    print("\nTesting Tantivy BM25 search...")
-    
-    try:
-        from src.core.hybrid_search import TantivyIndex
-        
-        # Create index
-        index = TantivyIndex()
-        
-        # Add test documents
-        test_docs = [
-            {"id": 1, "source": "doc1.txt", "chunk": "Python is a programming language", 
+def test_tantivy_index() -> None:
+    from src.core.hybrid_search import TantivyIndex
+
+    with TemporaryDirectory() as root:
+        index = TantivyIndex(Path(root))
+        test_docs: list[ChunkRow] = [
+            {"id": 1, "source": "doc1.txt", "chunk": "Python is a programming language",
              "doc_type": "technical", "language": "english", "chunk_index": 0},
-            {"id": 2, "source": "doc2.txt", "chunk": "Machine learning with Python", 
+            {"id": 2, "source": "doc2.txt", "chunk": "Machine learning with Python",
              "doc_type": "technical", "language": "english", "chunk_index": 0},
-            {"id": 3, "source": "doc3.txt", "chunk": "Natural language processing", 
+            {"id": 3, "source": "doc3.txt", "chunk": "Natural language processing",
              "doc_type": "technical", "language": "english", "chunk_index": 0},
         ]
-        
         index.add_documents(test_docs)
-        
-        # Test search
         results = index.search("Python", limit=2)
-        
-        if len(results) > 0:
-            print(f"✅ Tantivy search returned {len(results)} results")
-            for result in results[:2]:
-                print(f"  - Score: {result['score']:.2f}, Content: {result['content'][:50]}...")
-            return True
-        else:
-            print("❌ Tantivy search returned no results")
-            return False
-            
-    except Exception as e:
-        print(f"❌ Tantivy test failed: {e}")
-        return False
+        assert {hit["doc_id"] for hit in results} == {"1", "2"}
+        assert all(hit["score"] > 0 and "Python" in hit["content"] for hit in results)
 
 
-def test_xxhash_performance():
-    """Test xxHash performance on M1."""
-    print("\nTesting xxHash performance...")
-    
-    try:
-        import xxhash
-        from src.core.deduplication import DocumentHasher
-        
-        hasher = DocumentHasher()
-        
-        # Test data (1MB)
-        test_data = "a" * (1024 * 1024)
-        
-        # Benchmark xxHash
-        start = time.time()
-        for _ in range(100):
-            hash_result = hasher.fast_hash(test_data)
-        xxhash_time = time.time() - start
-        
-        # Benchmark SHA-256
-        start = time.time()
-        for _ in range(100):
-            hash_result = hasher.secure_hash(test_data)
-        sha256_time = time.time() - start
-        
-        speedup = sha256_time / xxhash_time
-        print(f"✅ xxHash: {xxhash_time:.3f}s")
-        print(f"✅ SHA-256: {sha256_time:.3f}s")
-        print(f"✅ xxHash is {speedup:.1f}x faster than SHA-256")
-        
-        return speedup > 5  # xxHash should be at least 5x faster
-        
-    except Exception as e:
-        print(f"❌ xxHash test failed: {e}")
-        return False
+def test_hashes_match_text_file_bytes_and_change_detection() -> None:
+    import hashlib
+    import xxhash
+    from src.core.deduplication import DocumentHasher
+
+    content = "Sample 文檔"
+    payload = content.encode()
+    with TemporaryDirectory() as root:
+        path = Path(root) / "data.txt"
+        path.write_bytes(payload)
+        fingerprint, modified = DocumentHasher.file_hash(path)
+        assert modified is not None
+        assert fingerprint == xxhash.xxh64(payload).hexdigest() == DocumentHasher.fast_hash(content)
+        assert DocumentHasher.secure_hash(content) == hashlib.sha256(payload).hexdigest()
+        path.write_bytes(payload + b"!")
+        assert DocumentHasher.file_hash(path)[0] != fingerprint
 
 
-def test_faiss_deduplication():
-    """Test Faiss-based similarity deduplication."""
-    print("\nTesting Faiss deduplication...")
-    
-    try:
-        import numpy as np
-        from src.core.deduplication import ChunkDeduplicator
-        
-        dedup = ChunkDeduplicator(threshold=0.95)
-        
-        # Create test embeddings (similar and different)
-        embeddings = np.random.randn(10, 768).astype(np.float32)
-        # Make some near-duplicates
-        embeddings[2] = embeddings[1] + np.random.randn(768) * 0.01
-        embeddings[5] = embeddings[4] + np.random.randn(768) * 0.01
-        
-        chunks = [{"chunk": f"text_{i}"} for i in range(10)]
-        
-        unique_chunks, unique_embeddings = dedup.deduplicate_by_similarity(
-            chunks, embeddings
+def benchmark_xxhash_performance() -> None:
+    """Compare hashing the same 1 MiB in each implementation."""
+    from src.core.deduplication import DocumentHasher
+
+    hasher = DocumentHasher()
+    test_data = "a" * (1024 * 1024)
+    start = time.process_time()
+    for _ in range(100):
+        hasher.fast_hash(test_data)
+    xxhash_time = time.process_time() - start
+    start = time.process_time()
+    for _ in range(100):
+        hasher.secure_hash(test_data)
+    sha256_time = time.process_time() - start
+    speedup = sha256_time / xxhash_time
+    print(f"xxHash: {xxhash_time:.3f}s / SHA-256: {sha256_time:.3f}s / speedup: {speedup:.1f}x")
+    assert speedup > 5
+
+
+def test_faiss_deduplication() -> None:
+    import numpy as np
+    from src.core.deduplication import ChunkDeduplicator
+
+    dedup = ChunkDeduplicator(threshold=0.95)
+    rng = np.random.default_rng(42)
+    embeddings = rng.standard_normal((10, 768)).astype(np.float32)
+    embeddings[2] = embeddings[1] + rng.standard_normal(768) * 0.01
+    embeddings[5] = embeddings[4] + rng.standard_normal(768) * 0.01
+    chunks: list[ChunkRow] = [{"source": "doc.txt", "chunk": f"text_{i}"} for i in range(10)]
+    unique_chunks, unique_embeddings = dedup.deduplicate_by_similarity(chunks, embeddings)
+    assert len(unique_chunks) == len(unique_embeddings) == 8
+    assert {row["chunk"] for row in unique_chunks} == {
+        f"text_{i}" for i in range(10) if i not in (2, 5)
+    }
+
+
+def test_hybrid_search() -> None:
+    """Use a real indexed document and both search paths, without a live model."""
+    with indexed_service() as service:
+        results, stats = service.search_similar(
+            "Python", k=5, alpha=0.5, search_mode="hybrid", use_smart_filtering=False
         )
-        
-        reduction = (len(chunks) - len(unique_chunks)) / len(chunks) * 100
-        print(f"✅ Deduplication: {len(chunks)} -> {len(unique_chunks)} chunks")
-        print(f"✅ Reduction: {reduction:.1f}%")
-        
-        return len(unique_chunks) < len(chunks)
-        
-    except Exception as e:
-        print(f"❌ Faiss test failed: {e}")
-        return False
+        assert results is not None and list(results["source"]) == ["sample.txt"]
+        assert stats.get("mode") == "hybrid"
+        assert stats.get("bm25_results") == stats.get("vector_results") == 1
 
 
-def test_hybrid_search():
-    """Test hybrid search with RRF."""
-    print("\nTesting hybrid search...")
-    
-    try:
-        from src.core import DatabaseManager, EmbeddingService
-        from src.core.hybrid_search import HybridSearch
-        
-        # Initialize components
-        db_manager = DatabaseManager()
-        embedding_service = EmbeddingService()
-        hybrid = HybridSearch(db_manager, embedding_service)
-        
-        # Test search (won't return results without indexed docs)
-        results, stats = hybrid.search(
-            "test query",
-            k=5,
-            alpha=0.5,
-            search_mode="hybrid"
-        )
-        
-        print(f"✅ Hybrid search executed successfully")
-        print(f"   Mode: {stats.get('mode', 'unknown')}")
-        
-        return True
-        
-    except Exception as e:
-        print(f"⚠️ Hybrid search test skipped (needs indexed docs): {e}")
-        return True  # Not a failure, just needs data
-
-
-def benchmark_search_latency():
-    """Benchmark search latency."""
-    print("\nBenchmarking search latency...")
-    
-    try:
-        from src.core import SearchService
-        
-        search_service = SearchService()
-        
-        # Test query
+def benchmark_search_latency() -> None:
+    """Check warmed local search latency against a populated, isolated index."""
+    with indexed_service() as service:
         query = "What is machine learning?"
-        
-        # Warm-up
-        search_service.search_similar(query, k=5)
-        
-        # Benchmark
-        start = time.time()
+        service.search_similar(query, k=5, use_smart_filtering=False)
+        start = time.perf_counter()
         for _ in range(10):
-            results, stats = search_service.search_similar(
-                query, k=5, search_mode="hybrid"
-            )
-        elapsed = (time.time() - start) / 10
-        
-        latency_ms = elapsed * 1000
-        print(f"✅ Average search latency: {latency_ms:.1f}ms")
-        
-        if latency_ms < 100:
-            print("✅ Meets performance target (<100ms)")
-            return True
-        else:
-            print(f"⚠️ Above target (got {latency_ms:.1f}ms, target <100ms)")
-            return False
-            
-    except Exception as e:
-        print(f"⚠️ Latency benchmark skipped: {e}")
-        return True
+            results, stats = service.search_similar(query, k=5, use_smart_filtering=False)
+            assert results is not None and not results.empty and "error" not in stats
+        latency_ms = (time.perf_counter() - start) * 100
+        print(f"Average search latency: {latency_ms:.1f}ms")
+        assert latency_ms < 100
 
 
 def main():
@@ -239,9 +174,10 @@ def main():
     
     tests = [
         ("Dependencies", test_dependencies),
-        ("ARM64 Optimization", test_arm64_optimization),
+        ("ARM64 Optimization", check_arm64_optimization),
         ("Tantivy Index", test_tantivy_index),
-        ("xxHash Performance", test_xxhash_performance),
+        ("xxHash Correctness", test_hashes_match_text_file_bytes_and_change_detection),
+        ("xxHash Performance", benchmark_xxhash_performance),
         ("Faiss Deduplication", test_faiss_deduplication),
         ("Hybrid Search", test_hybrid_search),
         ("Search Latency", benchmark_search_latency),
@@ -252,10 +188,8 @@ def main():
     
     for name, test_func in tests:
         try:
-            if test_func():
-                passed += 1
-            else:
-                failed += 1
+            test_func()
+            passed += 1
         except Exception as e:
             print(f"❌ {name} test crashed: {e}")
             failed += 1

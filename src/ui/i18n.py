@@ -59,6 +59,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sidebar.indexed_docs": "📊 Indexed Documents",
         "sidebar.reset_index": "🧹 Reset Index",
         "sidebar.reset_index_help": "Drop LanceDB table and clear Tantivy index",
+        "sidebar.secondary_index_out_of_sync": "Text search needs repair. Run Index Documents again.",
+        "sidebar.index_read_failed": "Could not read the index. {error}",
+        "sidebar.index_reset_failed": "❌ Failed to reset index",
+        "sidebar.text_reset_failed": "Could not clear text search. {error}",
+        "sidebar.index_reset_completed": "✅ Index reset completed",
         "sidebar.no_index_yet": "No documents indexed yet",
         "sidebar.total_chunks": "Total Chunks",
         "sidebar.reset_ok": "Index reset completed.",
@@ -726,6 +731,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sidebar.indexed_docs": "📊 已索引檔案",
         "sidebar.reset_index": "🧹 重設索引",
         "sidebar.reset_index_help": "清除 LanceDB 資料表並重置 Tantivy 索引",
+        "sidebar.secondary_index_out_of_sync": "文字搜尋需要修復。請再次執行文件索引。",
+        "sidebar.index_read_failed": "無法讀取索引。{error}",
+        "sidebar.index_reset_failed": "❌ 無法重設索引",
+        "sidebar.text_reset_failed": "無法清除文字搜尋索引。{error}",
+        "sidebar.index_reset_completed": "✅ 已重設索引",
         "sidebar.no_index_yet": "尚未建立任何索引",
         "sidebar.total_chunks": "總片段數",
         "sidebar.reset_ok": "索引已重設。",
@@ -1012,6 +1022,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sidebar.indexed_docs": "📊 已索引文件",
         "sidebar.reset_index": "🧹 重置索引",
         "sidebar.reset_index_help": "清除 LanceDB 表并重置 Tantivy 索引",
+        "sidebar.secondary_index_out_of_sync": "文本搜索需要修复。请再次运行文档索引。",
+        "sidebar.index_read_failed": "无法读取索引。{error}",
+        "sidebar.index_reset_failed": "❌ 无法重置索引",
+        "sidebar.text_reset_failed": "无法清除文本搜索索引。{error}",
+        "sidebar.index_reset_completed": "✅ 已重置索引",
         "sidebar.no_index_yet": "尚未建立任何索引",
         "sidebar.total_chunks": "总片段数",
         "sidebar.reset_ok": "索引已重置。",
@@ -1217,6 +1232,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sidebar.indexed_docs": "📊 Documentos indexados",
         "sidebar.reset_index": "🧹 Reiniciar índice",
         "sidebar.reset_index_help": "Eliminar la tabla de LanceDB y limpiar el índice Tantivy",
+        "sidebar.secondary_index_out_of_sync": "La búsqueda de texto necesita una reparación. Vuelve a indexar los documentos.",
+        "sidebar.index_read_failed": "No se pudo leer el índice. {error}",
+        "sidebar.index_reset_failed": "❌ No se pudo restablecer el índice",
+        "sidebar.text_reset_failed": "No se pudo borrar el índice de texto. {error}",
+        "sidebar.index_reset_completed": "✅ Índice restablecido",
         "sidebar.no_index_yet": "Aún no hay documentos indexados",
         "sidebar.total_chunks": "Fragmentos totales",
         "sidebar.reset_ok": "Índice reiniciado correctamente.",
@@ -1422,6 +1442,11 @@ _TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sidebar.indexed_docs": "📊 インデックス済みドキュメント",
         "sidebar.reset_index": "🧹 インデックスをリセット",
         "sidebar.reset_index_help": "LanceDB テーブル削除と Tantivy のクリア",
+        "sidebar.secondary_index_out_of_sync": "テキスト検索の修復が必要です。文書のインデックス作成を再実行してください。",
+        "sidebar.index_read_failed": "インデックスを読み込めませんでした。{error}",
+        "sidebar.index_reset_failed": "❌ インデックスをリセットできませんでした",
+        "sidebar.text_reset_failed": "テキスト検索用インデックスを消去できませんでした。{error}",
+        "sidebar.index_reset_completed": "✅ インデックスをリセットしました",
         "sidebar.no_index_yet": "まだインデックスがありません",
         "sidebar.total_chunks": "合計チャンク数",
         "sidebar.reset_ok": "インデックスをリセットしました。",
@@ -1611,7 +1636,7 @@ def set_locale(locale: str) -> None:
         st.session_state["locale"] = locale
 
 
-def t(key: str, default: str | None = None, **kwargs) -> str:
+def t(key: str, default: str | None = None, **kwargs: object) -> str:
     locale = get_locale()
     catalog = _TRANSLATIONS.get(locale, _TRANSLATIONS["en"])  # fallback to en
     text = catalog.get(key)

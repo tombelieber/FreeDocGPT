@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List, Optional
+from typing import TypedDict
 
 import requests
 import streamlit as st
@@ -10,10 +10,18 @@ from ..ui.i18n import t
 logger = logging.getLogger(__name__)
 
 
-def check_ollama_status() -> Dict[str, any]:
+class OllamaStatus(TypedDict):
+    connected: bool
+    models: list[str]
+    embed_model_available: bool
+    gen_model_available: bool
+    error: str | None
+
+
+def check_ollama_status() -> OllamaStatus:
     """Check Ollama connection and available models."""
     settings = get_settings()
-    status = {
+    status: OllamaStatus = {
         "connected": False,
         "models": [],
         "embed_model_available": False,
@@ -82,7 +90,7 @@ def display_ollama_status():
         else:
             st.info(t("ollama.info_gen_model_available", model=settings.gen_model))
     else:
-        error_msg = status["error"]
+        error_msg = status["error"] or ""
         if "Cannot connect" in error_msg:
             st.error(t("ollama.error_cannot_connect"))
         else:

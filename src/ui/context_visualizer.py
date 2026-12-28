@@ -4,9 +4,23 @@ Interactive context usage visualizer with ring UI.
 
 import streamlit as st
 import plotly.graph_objects as go
-from typing import Dict, List, Optional
-import math
+from typing import Dict, Optional, Protocol
+
 from .i18n import t
+
+
+class _ChartHost(Protocol):
+    def plotly_chart(self, figure_or_data: go.Figure, *, use_container_width: bool) -> object: ...
+
+
+def _progress_bar(color: str, percentage: float, *, animated: bool) -> str:
+    transition = "transition: width 0.3s;" if animated else ""
+    return (
+        '<div style="background-color: #E5E7EB; border-radius: 10px; height: 20px; position: relative;">'
+        f'<div style="background-color: {color}; width: {percentage}%; height: 100%; '
+        f'border-radius: 10px; {transition}"></div></div>'
+    )
+
 
 class ContextVisualizer:
     """Visualize context usage with interactive ring chart."""
@@ -39,10 +53,10 @@ class ContextVisualizer:
         free_space = self.max_tokens - total_used
         
         # Prepare data for ring chart
-        labels = []
-        values = []
-        colors = []
-        hover_text = []
+        labels: list[str] = []
+        values: list[int] = []
+        colors: list[str] = []
+        hover_text: list[str] = []
         
         for category, tokens in context_usage.items():
             labels.append(category.title())
@@ -67,7 +81,8 @@ class ContextVisualizer:
         )
         
         # Create ring chart
-        fig = go.Figure(data=[go.Pie(
+        fig = go.Figure(data=[dict(
+            type="pie",
             labels=labels,
             values=values,
             hole=0.6,
@@ -118,18 +133,10 @@ class ContextVisualizer:
             with col1:
                 st.markdown(f"**{category.title()}**")
             with col2:
-                # Custom progress bar with color
-                st.markdown(
-                    f"""
-                    <div style="background-color: #E5E7EB; border-radius: 10px; height: 20px; position: relative;">
-                        <div style="background-color: {color}; width: {percentage}%; height: 100%; border-radius: 10px; transition: width 0.3s;"></div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True
-                )
+                st.markdown(_progress_bar(color, percentage, animated=True), unsafe_allow_html=True)
             with col3:
-                st.markdown(f"{tokens:,} tokens")
-        
+                st.markdown(t("context.token_count", "{count:,} tokens", count=tokens))
+
         # Add free space
         free_space = self.max_tokens - total_used
         free_percentage = (free_space / self.max_tokens) * 100
@@ -139,17 +146,13 @@ class ContextVisualizer:
             st.markdown(f"**{t('context.free_space')}**")
         with col2:
             st.markdown(
-                f"""
-                <div style="background-color: #E5E7EB; border-radius: 10px; height: 20px; position: relative;">
-                    <div style="background-color: {self.colors['free']}; width: {free_percentage}%; height: 100%; border-radius: 10px;"></div>
-                </div>
-                """,
+                _progress_bar(self.colors['free'], free_percentage, animated=False),
                 unsafe_allow_html=True
             )
         with col3:
-            st.markdown(f"{free_space:,} tokens")
-    
-    def calculate_message_tokens(self, messages: List[Dict]) -> Dict[str, int]:
+            st.markdown(t("context.token_count", "{count:,} tokens", count=free_space))
+
+    def calculate_message_tokens(self, messages: list[dict[str, str]]) -> Dict[str, int]:
         """
         Estimate token usage from messages.
         
@@ -177,8 +180,12 @@ class ContextVisualizer:
         return usage
 
 
+def _show_chart(host: _ChartHost, figure: go.Figure) -> None:
+    host.plotly_chart(figure, use_container_width=True)
+
+
 def render_context_usage_widget(
-    messages: Optional[List[Dict]] = None,
+    messages: Optional[list[dict[str, str]]] = None,
     search_results_tokens: int = 0
 ):
     """
@@ -208,7 +215,7 @@ def render_context_usage_widget(
     
     with tab1:
         fig = visualizer.create_ring_chart(usage)
-        st.plotly_chart(fig, use_container_width=True)
+        _show_chart(st, fig)
     
     with tab2:
         visualizer.create_progress_bars(usage)
@@ -252,7 +259,7 @@ def render_context_usage_widget(
 if __name__ == "__main__":
     # Demo mode
     st.set_page_config(page_title="Context Usage Visualizer", layout="wide")
-    st.title("🔮 Context Usage Visualizer")
+    st.title(t("context.visualizer_title", "🔮 Context Usage Visualizer"))
     
     # Demo with sample data
     sample_messages = [

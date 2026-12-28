@@ -1,11 +1,11 @@
 import logging
 import time
-from typing import Dict, Generator, Optional, Tuple, List, Any
+from typing import Dict, Generator, Optional, Tuple, List
 
-import ollama
+from .chat_content import chat_backend, response_content
 
 from ..config import get_settings
-from .context_manager import ContextManager, ContextUsage
+from .context_manager import ContextManager, ContextOptimization, ContextUsage
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,10 @@ class ChatService:
         self, 
         system_prompt: str,
         user_prompt: str,
-        conversation_history: Optional[List[Dict]] = None,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
         search_results_tokens: int = 0,
         enable_sliding_window: bool = True
-    ) -> Tuple[List[Dict], ContextUsage, Dict[str, Any]]:
+    ) -> Tuple[List[Dict[str, str]], ContextUsage, ContextOptimization]:
         """Build messages list including conversation history with context management.
         
         Args:
@@ -68,7 +68,7 @@ class ChatService:
     
     def get_context_analysis(
         self,
-        messages: List[Dict],
+        messages: List[Dict[str, str]],
         search_results_tokens: int = 0
     ) -> ContextUsage:
         """Get context usage analysis for UI display."""
@@ -78,7 +78,7 @@ class ChatService:
         """Get context optimization recommendations."""
         return self.context_manager.get_context_recommendations(context_usage)
     
-    def stream_chat(self, messages: list) -> Generator[str, None, Dict]:
+    def stream_chat(self, messages: list[dict[str, str]]) -> Generator[str, None, dict[str, float]]:
         """Stream chat responses with statistics."""
         response_text = ""
         token_count = 0
@@ -86,21 +86,20 @@ class ChatService:
         first_token_time = None
         
         try:
-            stream = ollama.chat(
+            stream = chat_backend().chat(
                 model=self.model, 
                 messages=messages, 
                 stream=True
             )
             
             for chunk in stream:
-                if "message" in chunk and "content" in chunk["message"]:
-                    content = chunk["message"]["content"]
-                    if content:
-                        if first_token_time is None:
-                            first_token_time = time.time()
-                        response_text += content
-                        token_count += len(content.split())
-                        yield content
+                content = response_content(chunk)
+                if content:
+                    if first_token_time is None:
+                        first_token_time = time.time()
+                    response_text += content
+                    token_count += len(content.split())
+                    yield content
                         
         except Exception as e:
             logger.error(f"Chat streaming error: {e}")

@@ -1,7 +1,7 @@
 import streamlit as st
 from datetime import datetime, timedelta
-from typing import Optional, List, Dict
-import time
+from typing import Optional, List, Dict, Sequence
+from ..core.chat_history import ConversationSummary
 
 from ..config import get_settings
 from ..core import ChatHistoryManager
@@ -74,14 +74,14 @@ def _render_conversation_list(history_manager: ChatHistoryManager, search_query:
                 st.caption(f"**{period_name}**")
                 for conv in convs:
                     _render_conversation_item(history_manager, conv, current_conv_id)
-                st.write("")  # Add spacing between groups
+                st.markdown("")  # Add spacing between groups
     else:
         # Show flat list for search results or pinned
         for conv in conversations:
             _render_conversation_item(history_manager, conv, current_conv_id)
 
 
-def _render_conversation_item(history_manager: ChatHistoryManager, conv: Dict, current_conv_id: Optional[str]):
+def _render_conversation_item(history_manager: ChatHistoryManager, conv: ConversationSummary, current_conv_id: Optional[str]):
     """Render a single conversation item with modern styling."""
     is_current = conv["id"] == current_conv_id
     is_pinned = conv.get("pinned", False)
@@ -109,7 +109,7 @@ def _render_conversation_item(history_manager: ChatHistoryManager, conv: Dict, c
                 
                 # Edit controls
                 if st.button(t("common.save", "✓ Save"), key=f"save_edit_{conv['id']}", help=t("common.save", "Save")):
-                    if new_name.strip() and new_name != conv_name:
+                    if new_name and new_name.strip() and new_name != conv_name:
                         history_manager.rename_conversation(conv["id"], new_name.strip())
                         st.rerun()
                     st.session_state[f"editing_{conv['id']}"] = False
@@ -161,7 +161,7 @@ def _render_conversation_item(history_manager: ChatHistoryManager, conv: Dict, c
                     _handle_conversation_action(history_manager, conv, action)
 
 
-def _handle_conversation_action(history_manager: ChatHistoryManager, conv: Dict, action: str):
+def _handle_conversation_action(history_manager: ChatHistoryManager, conv: ConversationSummary, action: str):
     """Handle conversation actions."""
     conv_id = conv["id"]
     
@@ -222,7 +222,7 @@ def _handle_conversation_action(history_manager: ChatHistoryManager, conv: Dict,
                 st.rerun()
 
 
-def _load_conversation(history_manager: ChatHistoryManager, conv: Dict):
+def _load_conversation(history_manager: ChatHistoryManager, conv: ConversationSummary):
     """Load a conversation into the current session."""
     conversation_data = history_manager.load_conversation(conv["id"])
     if conversation_data:
@@ -242,7 +242,7 @@ def _start_new_conversation():
     st.rerun()
 
 
-def _export_conversation(history_manager: ChatHistoryManager, conv: Dict):
+def _export_conversation(history_manager: ChatHistoryManager, conv: ConversationSummary):
     """Export conversation with download button."""
     export_format = st.radio(
         t("chat_history.export_format", "Format"),
@@ -250,6 +250,8 @@ def _export_conversation(history_manager: ChatHistoryManager, conv: Dict):
         key=f"export_format_{conv['id']}"
     )
     
+    if not export_format:
+        return
     exported_content = history_manager.export_conversation(conv["id"], export_format)
     if exported_content:
         st.download_button(
@@ -263,7 +265,7 @@ def _export_conversation(history_manager: ChatHistoryManager, conv: Dict):
         st.error(t("chat_history.export_error", "Export failed"))
 
 
-def _group_conversations_by_time(conversations: List[Dict]) -> Dict[str, List[Dict]]:
+def _group_conversations_by_time(conversations: Sequence[ConversationSummary]) -> Dict[str, List[ConversationSummary]]:
     """Group conversations by time periods (Today, Yesterday, Last 7 days, etc.)."""
     now = datetime.now()
     today = now.date()
@@ -271,7 +273,7 @@ def _group_conversations_by_time(conversations: List[Dict]) -> Dict[str, List[Di
     week_ago = today - timedelta(days=7)
     month_ago = today - timedelta(days=30)
     
-    groups = {
+    groups: dict[str, list[ConversationSummary]] = {
         t("chat_history.today", "Today"): [],
         t("chat_history.yesterday", "Yesterday"): [],
         t("chat_history.last_7_days", "Last 7 days"): [],

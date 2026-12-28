@@ -1,6 +1,6 @@
 import streamlit as st
 from datetime import datetime
-from typing import Optional, List, Dict
+from ..core.chat_history import ConversationSummary
 
 from ..config import get_settings
 from ..core import ChatHistoryManager
@@ -129,7 +129,7 @@ def render_chat_history_panel(history_manager: ChatHistoryManager):
             )
             
             # Update name if changed
-            if new_name != current_name and new_name.strip():
+            if new_name and new_name != current_name and new_name.strip():
                 st.session_state.conversation_name = new_name
                 if st.session_state.get("current_conversation_id"):
                     history_manager.rename_conversation(
@@ -186,7 +186,7 @@ def render_chat_history_panel(history_manager: ChatHistoryManager):
                     st.info(t("chat_history.no_cleanup_needed", "No old conversations to clean up"))
 
 
-def _handle_rename_conversation(history_manager: ChatHistoryManager, conv: Dict):
+def _handle_rename_conversation(history_manager: ChatHistoryManager, conv: ConversationSummary):
     """Handle conversation renaming."""
     # Create a unique key for this rename dialog
     rename_key = f"rename_input_{conv['id']}"
@@ -205,7 +205,7 @@ def _handle_rename_conversation(history_manager: ChatHistoryManager, conv: Dict)
         col1, col2 = st.columns(2)
         with col1:
             if st.form_submit_button(t("chat_history.save", "Save")):
-                if new_name.strip() and new_name != conv["name"]:
+                if new_name and new_name.strip() and new_name != conv["name"]:
                     if history_manager.rename_conversation(conv["id"], new_name.strip()):
                         st.success(t("chat_history.rename_success", "Conversation renamed"))
                         # Clear the session state to close the dialog
@@ -222,7 +222,7 @@ def _handle_rename_conversation(history_manager: ChatHistoryManager, conv: Dict)
                 st.rerun()
 
 
-def _handle_delete_conversation(history_manager: ChatHistoryManager, conv: Dict):
+def _handle_delete_conversation(history_manager: ChatHistoryManager, conv: ConversationSummary):
     """Handle conversation deletion."""
     # Show confirmation dialog
     confirm_key = f"delete_confirm_{conv['id']}"
@@ -257,7 +257,7 @@ def _handle_delete_conversation(history_manager: ChatHistoryManager, conv: Dict)
         st.session_state[confirm_key] = True
 
 
-def _handle_export_conversation(history_manager: ChatHistoryManager, conv: Dict):
+def _handle_export_conversation(history_manager: ChatHistoryManager, conv: ConversationSummary):
     """Handle conversation export."""
     export_format = st.selectbox(
         t("chat_history.export_format", "Format"),
@@ -265,7 +265,7 @@ def _handle_export_conversation(history_manager: ChatHistoryManager, conv: Dict)
         key=f"export_format_{conv['id']}"
     )
     
-    if st.button(t("chat_history.export_button", "Export"), key=f"export_btn_{conv['id']}"):
+    if export_format and st.button(t("chat_history.export_button", "Export"), key=f"export_btn_{conv['id']}"):
         exported_content = history_manager.export_conversation(conv["id"], export_format)
         if exported_content:
             st.download_button(
@@ -289,7 +289,6 @@ def _save_current_conversation(history_manager: ChatHistoryManager):
     conversation_name = st.session_state.get("conversation_name", "")
     if not conversation_name.strip():
         # Generate automatic name
-        settings = get_settings()
         if messages:
             user_messages = [msg for msg in messages if msg.get("role") == "user"]
             if user_messages:

@@ -3,7 +3,7 @@ import json
 import logging
 import zipfile
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Optional
 
 import markdown
 import pandas as pd
@@ -21,7 +21,7 @@ class DocumentReader:
     def __init__(self):
         self.vision_reader = VisionDocumentReader()
     
-    def read_pdf_bytes(self, pdf_bytes: bytes, vision_enabled: bool = True) -> str:
+    def read_pdf_bytes(self, pdf_bytes: bytes, vision_enabled: bool = True) -> str | None:
         """Read PDF from bytes with optional vision support."""
         try:
             if vision_enabled:
@@ -40,7 +40,7 @@ class DocumentReader:
             return None
     
     @staticmethod
-    def read_docx_bytes(docx_bytes: bytes) -> str:
+    def read_docx_bytes(docx_bytes: bytes) -> str | None:
         """Read DOCX from bytes."""
         try:
             doc = Document(io.BytesIO(docx_bytes))
@@ -81,7 +81,7 @@ class DocumentReader:
         """Read CSV from bytes."""
         try:
             df = pd.read_csv(io.BytesIO(csv_bytes))
-            text_parts = []
+            text_parts: list[str] = []
             for _, row in df.iterrows():
                 row_text = ", ".join([
                     f"{col}: {val}" 
@@ -99,8 +99,9 @@ class DocumentReader:
     def read_excel_bytes(excel_bytes: bytes) -> str:
         """Read Excel from bytes."""
         try:
-            dfs = pd.read_excel(io.BytesIO(excel_bytes), sheet_name=None)
-            text_parts = []
+            with pd.ExcelFile(io.BytesIO(excel_bytes)) as workbook:
+                dfs = workbook.parse(sheet_name=None)
+            text_parts: list[str] = []
             for sheet_name, df in dfs.items():
                 text_parts.append(f"Sheet: {sheet_name}")
                 for _, row in df.iterrows():

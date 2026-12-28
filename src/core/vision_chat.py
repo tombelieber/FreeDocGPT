@@ -1,8 +1,9 @@
 import logging
 import time
 import base64
-from typing import Dict, Generator, Optional, List, Any
-import ollama
+from typing import Generator, Optional, List
+from ..document_processing.vision_readers import PDFContent, PDFImage
+from .chat_content import chat_backend, response_content
 from ..config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -15,7 +16,7 @@ class VisionChatService:
         settings = get_settings()
         self.text_model = text_model or settings.gen_model
         self.vision_model = vision_model
-        self.current_images = []  # Store images for current conversation
+        self.current_images: list[PDFImage] = []  # Store images for current conversation
         
     def analyze_image(self, image_data: bytes, prompt: str) -> str:
         """Analyze a single image with LLaVA."""
@@ -23,7 +24,7 @@ class VisionChatService:
             # Convert image to base64
             image_base64 = base64.b64encode(image_data).decode()
             
-            response = ollama.chat(
+            response = chat_backend().chat(
                 model=self.vision_model,
                 messages=[
                     {
@@ -34,15 +35,18 @@ class VisionChatService:
                 ]
             )
             
-            return response["message"]["content"]
+            content = response_content(response)
+            if content is None:
+                raise ValueError("Vision model returned no message")
+            return content
             
         except Exception as e:
             logger.error(f"Error analyzing image: {e}")
             return f"Error analyzing image: {str(e)}"
     
-    def analyze_multiple_images(self, images: List[Dict], prompt: str) -> str:
+    def analyze_multiple_images(self, images: List[PDFImage], prompt: str) -> str:
         """Analyze multiple images from a document."""
-        results = []
+        results: list[str] = []
         
         for idx, img in enumerate(images):
             img_prompt = f"{prompt}\n\nAnalyzing image {idx + 1} from page {img['page']}:"
@@ -53,7 +57,7 @@ class VisionChatService:
         
         return "\n\n".join(results)
     
-    def stream_chat_with_context(self, messages: list, pdf_content: Optional[Dict] = None) -> Generator[str, None, Dict]:
+    def stream_chat_with_context(self, messages: list[dict[str, str]], pdf_content: Optional[PDFContent] = None) -> Generator[str, None, dict[str, str | float]]:
         """Stream chat with optional PDF content including images."""
         response_text = ""
         token_count = 0
@@ -88,21 +92,20 @@ class VisionChatService:
                 model = self.text_model
             
             # Stream response
-            stream = ollama.chat(
+            stream = chat_backend().chat(
                 model=model,
                 messages=enhanced_messages,
                 stream=True
             )
             
             for chunk in stream:
-                if "message" in chunk and "content" in chunk["message"]:
-                    content = chunk["message"]["content"]
-                    if content:
-                        if first_token_time is None:
-                            first_token_time = time.time()
-                        response_text += content
-                        token_count += len(content.split())
-                        yield content
+                content = response_content(chunk)
+                if content:
+                    if first_token_time is None:
+                        first_token_time = time.time()
+                    response_text += content
+                    token_count += len(content.split())
+                    yield content
                         
         except Exception as e:
             logger.error(f"Chat streaming error: {e}")
@@ -121,9 +124,9 @@ class VisionChatService:
             "tokens_per_second": token_count / total_time if total_time > 0 else 0
         }
     
-    def describe_document_visuals(self, pdf_content: Dict) -> str:
+    def describe_document_visuals(self, pdf_content: PDFContent) -> str:
         """Generate a summary of visual content in a document."""
-        summary_parts = []
+        summary_parts: list[str] = []
         
         if pdf_content.get("images"):
             num_images = len(pdf_content["images"])

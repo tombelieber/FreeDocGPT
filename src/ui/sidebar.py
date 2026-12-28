@@ -2,14 +2,14 @@ import streamlit as st
 import subprocess
 import platform
 from pathlib import Path
-
-from ..config import get_settings
-from ..core import DatabaseManager, DocumentIndexer
+from streamlit.runtime.uploaded_file_manager import UploadedFile
+from ..config import Settings, get_settings
+from ..core import DatabaseManager, DocumentIndexer, SearchService
 from .i18n import t, get_locale, set_locale
 from .locale_persistence import save_locale
 
 
-def render_sidebar(db_manager: DatabaseManager, indexer: DocumentIndexer, search_service=None):
+def render_sidebar(db_manager: DatabaseManager, indexer: DocumentIndexer, search_service: SearchService | None = None):
     """Render the sidebar with tabbed navigation."""
     settings = get_settings()
     
@@ -30,7 +30,7 @@ def render_sidebar(db_manager: DatabaseManager, indexer: DocumentIndexer, search
             _render_settings_tab(settings, search_service)
 
 
-def _render_documents_tab(db_manager: DatabaseManager, indexer: DocumentIndexer, settings):
+def _render_documents_tab(db_manager: DatabaseManager, indexer: DocumentIndexer, settings: Settings):
     """Documents tab - file management and indexing."""
     st.markdown(f"### {t('ui.documents', '📄 Documents')}")
     
@@ -56,7 +56,7 @@ def _render_documents_tab(db_manager: DatabaseManager, indexer: DocumentIndexer,
     available_files = indexer.scan_documents_folder()
     
     if available_files:
-        st.success(t("sidebar.found_documents", "Found {count} documents", count=len(available_files)))
+        st.info(t("sidebar.found_documents", "Found {count} documents", count=len(available_files)))
         
         # AI Auto-detect
         auto_detect = st.checkbox(
@@ -69,16 +69,15 @@ def _render_documents_tab(db_manager: DatabaseManager, indexer: DocumentIndexer,
         col1, col2 = st.columns(2)
         with col1:
             if st.button(t("sidebar.index_documents", "🔄 Index Documents"), type="primary", use_container_width=True):
-                chunk_size = st.session_state.get('chunk_size', 1200)
-                overlap_size = st.session_state.get('overlap_size', 200)
-                indexer.index_documents(
-                    available_files, 
-                    chunk_chars=chunk_size, 
-                    overlap=overlap_size, 
-                    auto_detect=auto_detect
-                )
-                st.rerun()
-        
+                with st.spinner(t("sidebar.index_documents", "🔄 Index Documents")):
+                    result = indexer.index_documents(
+                        available_files,
+                        chunk_chars=st.session_state.get("chunk_size", 1200),
+                        overlap=st.session_state.get("overlap_size", 200),
+                        auto_detect=auto_detect,
+                    )
+                st.session_state["last_index_result"] = result
+
         with col2:
             if st.button(t("sidebar.remove_all", "🗑️ Remove All"), use_container_width=True):
                 _show_remove_all_dialog(available_files, settings)
@@ -87,7 +86,7 @@ def _render_documents_tab(db_manager: DatabaseManager, indexer: DocumentIndexer,
         with st.expander(t("sidebar.view_documents", "View documents"), expanded=False):
             # Initialize session state for selected files
             if "selected_files" not in st.session_state:
-                st.session_state.selected_files = set()
+                st.session_state.selected_files = set[str]()
             
             # Batch selection controls
             col1, col2, col3 = st.columns(3)
@@ -141,29 +140,30 @@ def _render_documents_tab(db_manager: DatabaseManager, indexer: DocumentIndexer,
     
     # Index status
     st.divider()
-    indexed_docs = db_manager.get_indexed_documents()
+    secondary = indexer.hybrid_search
+    if indexer.secondary_error or (secondary and secondary.is_sync_needed()):
+        st.warning(t("sidebar.secondary_index_out_of_sync", "Text search needs repair. Run Index Documents again."))
+    try:
+        indexed_docs = db_manager.get_indexed_documents()
+    except Exception as error:
+        st.error(t("sidebar.index_read_failed", "Could not read the index. {error}", error=error))
+        return
     if not indexed_docs.empty:
         total_chunks = indexed_docs["Chunks"].sum()
-        
         col1, col2 = st.columns(2)
         with col1:
             st.metric(t("sidebar.indexed_metric", "Indexed"), len(indexed_docs))
         with col2:
             st.metric(t("sidebar.chunks_metric", "Chunks"), total_chunks)
-            
-        if st.button(t("sidebar.reset_index_button", "🧹 Reset Index"), use_container_width=True):
-            _show_reset_confirmation_dialog(db_manager, indexer)
-            
-        # Detailed view
         with st.expander(t("sidebar.view_indexed", "View indexed"), expanded=True):
             st.dataframe(indexed_docs, use_container_width=True, hide_index=True)
     else:
         st.info(t("sidebar.no_documents_indexed", "No documents indexed"))
-        if st.button(t("sidebar.reset_index_button", "🧹 Reset Index"), use_container_width=True):
-            _show_reset_confirmation_dialog(db_manager, indexer)
+    if st.button(t("sidebar.reset_index_button", "🧹 Reset Index"), use_container_width=True):
+        _show_reset_confirmation_dialog(db_manager, indexer)
 
 
-def _render_search_tab(settings, search_service):
+def _render_search_tab(settings: Settings, search_service: SearchService | None):
     """Search tab - search configuration and controls."""
     st.markdown(t("sidebar.search_title", "### 🔍 Search"))
     
@@ -199,7 +199,7 @@ def _render_search_tab(settings, search_service):
     # AI features - thinking mode moved to chat footer for better accessibility
 
 
-def _render_models_tab(settings, search_service):
+def _render_models_tab(settings: Settings, search_service: SearchService | None):
     """Models tab - AI model configuration."""
     st.markdown(t("sidebar.models_title", "### 🤖 Models"))
     
@@ -226,13 +226,13 @@ def _render_models_tab(settings, search_service):
     
     # Model configuration
     st.divider()
-    embed_model = st.text_input(
+    st.text_input(
         t("sidebar.embedding_model_input", "Embedding Model"), 
         value=settings.embed_model,
         help=t("sidebar.embedding_model_help", "Model for document embeddings")
     )
     
-    gen_model = st.text_input(
+    st.text_input(
         t("sidebar.generation_model_input", "Generation Model"), 
         value=settings.gen_model,
         help=t("sidebar.generation_model_help", "Model for chat responses")
@@ -301,7 +301,7 @@ def _render_models_tab(settings, search_service):
 
         col1, col2 = st.columns(2)
         with col1:
-            if st.button(t("sidebar.save", "💾 Save"), type="primary", use_container_width=True):
+            if edited_overlay is not None and st.button(t("sidebar.save", "💾 Save"), type="primary", use_container_width=True):
                 try:
                     current_locale = get_locale()
                     repo_root = Path(__file__).resolve().parents[2]
@@ -335,7 +335,7 @@ def _render_models_tab(settings, search_service):
                     st.error(t("sidebar.error", "❌ Error: {error}", error=str(e)))
 
 
-def _render_settings_tab(settings, search_service=None):
+def _render_settings_tab(settings: Settings, search_service: SearchService | None = None):
     """Settings tab - general application settings."""
     st.markdown(t("sidebar.settings_title", "### ⚙️ Settings"))
     
@@ -356,7 +356,7 @@ def _render_settings_tab(settings, search_service=None):
         format_func=lambda x: lang_options.get(x, x)
     )
     
-    if choice != current:
+    if choice and choice != current:
         # Force locale change immediately
         set_locale(choice)
         # Force session state update by explicitly setting it again
@@ -526,26 +526,26 @@ def _show_reset_confirmation_dialog(db_manager: DatabaseManager, indexer: Docume
     
     with col2:
         if st.button(t("sidebar.confirm_reset", "🗑️ Confirm Reset"), type="primary", use_container_width=True):
-            _clear_index(db_manager, indexer)
-            st.rerun()
+            if _clear_index(db_manager, indexer):
+                st.rerun()
 
 
-def _clear_index(db_manager: DatabaseManager, indexer: DocumentIndexer):
-    """Helper function to clear the index."""
-    ok = db_manager.clear_index()
+def _clear_index(db_manager: DatabaseManager, indexer: DocumentIndexer) -> bool:
+    """A failed primary reset must leave its keyword index alone."""
+    if not db_manager.clear_index():
+        st.error(t("sidebar.index_reset_failed", "❌ Failed to reset index"))
+        return False
     try:
         if indexer.hybrid_search:
             indexer.hybrid_search.clear_index()
-    except Exception as e:
-        st.warning(f"Tantivy clear warning: {e}")
-    
-    if ok:
-        st.success(t("sidebar.index_reset_completed", "✅ Index reset completed"))
-    else:
-        st.error(t("sidebar.index_reset_failed", "❌ Failed to reset index"))
+    except Exception as error:
+        st.warning(t("sidebar.text_reset_failed", "Could not clear text search. {error}", error=error))
+        return False
+    st.success(t("sidebar.index_reset_completed", "✅ Index reset completed"))
+    return True
 
 
-def _handle_file_uploads(uploaded_files, settings):
+def _handle_file_uploads(uploaded_files: list[UploadedFile], settings: Settings):
     """Handle file uploads and save them to the documents folder."""
     documents_path = Path(settings.documents_folder)
     documents_path.mkdir(exist_ok=True)
@@ -637,7 +637,7 @@ def _move_to_trash(file_path: Path) -> bool:
 
 
 @st.dialog("Remove File Confirmation")
-def _show_remove_file_dialog(file_path: Path, settings):
+def _show_remove_file_dialog(file_path: Path, settings: Settings):
     """Show confirmation dialog for removing a single file."""
     st.warning(t("sidebar.remove_warning", "⚠️ **Warning**: This will move the file to trash!"))
     st.markdown(t("sidebar.file_to_remove", "File to remove:"))
@@ -658,7 +658,7 @@ def _show_remove_file_dialog(file_path: Path, settings):
 
 
 @st.dialog("Remove Selected Files Confirmation")
-def _show_batch_remove_dialog(selected_files, settings):
+def _show_batch_remove_dialog(selected_files: set[str], settings: Settings):
     """Show confirmation dialog for removing selected files."""
     selected_paths = [Path(f) for f in selected_files]
     
@@ -689,7 +689,7 @@ def _show_batch_remove_dialog(selected_files, settings):
 
 
 @st.dialog("Remove All Files Confirmation")
-def _show_remove_all_dialog(available_files, settings):
+def _show_remove_all_dialog(available_files: list[Path], settings: Settings):
     """Show confirmation dialog for removing all files."""
     st.error(t("sidebar.remove_all_warning", "⚠️ **DANGER**: This will move ALL documents to trash!"))
     st.markdown(t("sidebar.files_to_remove_all", "Files to remove:"))
@@ -719,7 +719,7 @@ def _show_remove_all_dialog(available_files, settings):
             st.rerun()
     
     with col2:
-        is_confirmed = confirm_text.strip().upper() == "REMOVE ALL"
+        is_confirmed = (confirm_text or "").strip().upper() == "REMOVE ALL"
         if st.button(
             t("sidebar.confirm_remove_all", "🗑️ Remove All Files"), 
             type="primary" if is_confirmed else "secondary",
@@ -732,14 +732,14 @@ def _show_remove_all_dialog(available_files, settings):
 
 
 @st.dialog("File Manager")
-def _show_file_manager_dialog(available_files, settings):
+def _show_file_manager_dialog(available_files: list[Path], settings: Settings):
     """Show dialog for managing all files."""
     st.markdown(f"### {t('sidebar.file_manager', '📁 File Manager')}")
     st.markdown(t("sidebar.total_files", "Total files: **{count}**", count=len(available_files)))
     
     # Create a list of files to remove
     if "files_to_remove" not in st.session_state:
-        st.session_state.files_to_remove = set()
+        st.session_state.files_to_remove = set[str]()
     
     # File selection
     st.markdown(t("sidebar.select_files_remove", "**Select files to remove:**"))
@@ -788,7 +788,7 @@ def _show_file_manager_dialog(available_files, settings):
             st.rerun()
 
 
-def _handle_bulk_file_removal(files_to_remove):
+def _handle_bulk_file_removal(files_to_remove: set[str]):
     """Handle removal of multiple files."""
     success_count = 0
     error_count = 0
@@ -810,7 +810,7 @@ def _handle_bulk_file_removal(files_to_remove):
     st.info(t("sidebar.bulk_remove_summary", "📋 Removal complete: {success} successful, {error} failed", success=success_count, error=error_count))
 
 
-def _handle_remove_all_files(available_files):
+def _handle_remove_all_files(available_files: list[Path]):
     """Handle removal of all files."""
     success_count = 0
     error_count = 0

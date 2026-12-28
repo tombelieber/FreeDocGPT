@@ -5,16 +5,15 @@ Optimized for M1 Mac with NEON SIMD acceleration
 
 import logging
 import hashlib
-from typing import List, Dict, Set, Optional, Tuple
+from typing import List, Set, Optional, Tuple, TypedDict
 from pathlib import Path
 from datetime import datetime
 
 import xxhash
 import numpy as np
 import faiss
-import pandas as pd
 
-from .database import DatabaseManager
+from .database import ChunkRow, DatabaseManager
 from ..config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -24,7 +23,7 @@ class DocumentHasher:
     """Fast content-based hashing for change detection."""
     
     @staticmethod
-    def fast_hash(content: str) -> str:
+    def fast_hash(content: str | bytes) -> str:
         """
         Quick hash for change detection using xxHash.
         xxHash is optimized for ARM64 and provides 5GB/s throughput on M1.
@@ -34,7 +33,7 @@ class DocumentHasher:
         return xxhash.xxh64(content).hexdigest()
     
     @staticmethod
-    def secure_hash(content: str) -> str:
+    def secure_hash(content: str | bytes) -> str:
         """
         Cryptographic hash for verification when needed.
         Use for critical deduplication or integrity checks.
@@ -44,7 +43,7 @@ class DocumentHasher:
         return hashlib.sha256(content).hexdigest()
     
     @staticmethod
-    def file_hash(file_path: Path) -> Tuple[str, datetime]:
+    def file_hash(file_path: Path) -> Tuple[str, datetime] | Tuple[None, None]:
         """
         Generate hash for a file and get modification time.
         Returns (content_hash, modification_time)
@@ -85,7 +84,7 @@ class ChunkDeduplicator:
         self.unique_hashes: Set[str] = set()
         self.unique_embeddings: List[np.ndarray] = []
         
-    def deduplicate_by_content(self, chunks: List[Dict]) -> List[Dict]:
+    def deduplicate_by_content(self, chunks: List[ChunkRow]) -> List[ChunkRow]:
         """
         Remove exact duplicate chunks based on content hash.
         
@@ -95,8 +94,8 @@ class ChunkDeduplicator:
         Returns:
             List of unique chunks
         """
-        unique_chunks = []
-        seen_hashes = set()
+        unique_chunks: list[ChunkRow] = []
+        seen_hashes: set[str] = set()
         
         for chunk_data in chunks:
             content = chunk_data.get('chunk', '')
@@ -114,9 +113,9 @@ class ChunkDeduplicator:
     
     def deduplicate_by_similarity(
         self,
-        chunks: List[Dict],
+        chunks: List[ChunkRow],
         embeddings: np.ndarray
-    ) -> Tuple[List[Dict], np.ndarray]:
+    ) -> Tuple[List[ChunkRow], np.ndarray]:
         """
         Remove near-duplicate chunks based on embedding similarity.
         Uses Faiss for efficient similarity search.
@@ -131,22 +130,21 @@ class ChunkDeduplicator:
         if len(chunks) != embeddings.shape[0]:
             raise ValueError("Number of chunks must match number of embeddings")
         
-        unique_chunks = []
-        unique_embeddings = []
+        unique_chunks: list[ChunkRow] = []
+        unique_embeddings: list[np.ndarray] = []
         
         # Ensure embeddings are float32 and C-contiguous for FAISS
-        import numpy as np
         embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
         
         # Normalize embeddings for cosine similarity
         faiss.normalize_L2(embeddings)
         
-        for i, (chunk_data, embedding) in enumerate(zip(chunks, embeddings)):
+        for chunk_data, embedding in zip(chunks, embeddings):
             embedding = np.ascontiguousarray(embedding.reshape(1, -1), dtype=np.float32)
             
             if self.index.ntotal > 0:
                 # Search for similar embeddings
-                D, I = self.index.search(embedding, 1)
+                D, _ = self.index.search(embedding, 1)
                 similarity = D[0][0]
                 
                 if similarity < self.threshold:
@@ -162,19 +160,22 @@ class ChunkDeduplicator:
                 unique_embeddings.append(embedding)
                 self.index.add(embedding)
         
-        if unique_embeddings:
-            unique_embeddings = np.vstack(unique_embeddings)
-        else:
-            unique_embeddings = np.array([])
-        
+        vectors = np.vstack(unique_embeddings) if unique_embeddings else embeddings[:0]
         logger.info(f"Similarity deduplication: {len(chunks)} -> {len(unique_chunks)} chunks")
-        return unique_chunks, unique_embeddings
-    
+        return unique_chunks, vectors
+
     def reset(self):
         """Reset the deduplicator index."""
         self.index = faiss.IndexFlatIP(self.embedding_dim)
         self.unique_hashes.clear()
         self.unique_embeddings.clear()
+
+
+class IndexedFile(TypedDict):
+    chunk_count: int
+    timestamp: str
+    content_hash: str | None
+    file_modified: datetime | None
 
 
 class IncrementalIndexer:
@@ -186,144 +187,59 @@ class IncrementalIndexer:
         self.settings = get_settings()
         self.hasher = DocumentHasher()
         
-    def get_indexed_files(self) -> Dict[str, Dict]:
-        """
-        Get information about already indexed files.
-        
-        Returns:
-            Dictionary mapping file paths to their metadata
-        """
-        try:
-            table = self.db_manager.get_table()
-            df = table.to_pandas()
-            
-            if df.empty:
-                return {}
-            
-            # Group by source file
-            indexed_files = {}
-            for source in df['source'].unique():
-                source_df = df[df['source'] == source]
-                
-                # Get file metadata
-                indexed_files[source] = {
-                    'chunk_count': len(source_df),
-                    'timestamp': source_df['timestamp'].iloc[0],
-                    'content_hash': source_df['content_hash'].iloc[0] if 'content_hash' in source_df.columns else None,
-                    'file_modified': source_df['file_modified'].iloc[0] if 'file_modified' in source_df.columns else None,
+    def get_indexed_files(self) -> dict[str, IndexedFile]:
+        """Read only the fields used for classification. Never reset a table on I/O errors."""
+        rows = self.db_manager.read_rows(["source", "timestamp", "content_hash", "file_modified"])
+        indexed: dict[str, IndexedFile] = {}
+        for row in rows:
+            source = row["source"]
+            if source not in indexed:
+                indexed[source] = {
+                    "chunk_count": 0,
+                    "timestamp": row["timestamp"],
+                    "content_hash": row.get("content_hash"),
+                    "file_modified": row.get("file_modified"),
                 }
-            
-            return indexed_files
-            
-        except Exception as e:
-            msg = str(e)
-            if "Not found:" in msg or "LanceError(IO)" in msg:
-                logger.warning("Detected LanceDB table corruption while listing indexed files; resetting table")
-                try:
-                    self.db_manager.clear_index()
-                    from streamlit import warning as st_warning
-                    st_warning("Detected corrupted index. Resetting LanceDB table; please re-index your documents.")
-                except Exception:
-                    pass
-            else:
-                logger.error(f"Failed to get indexed files: {e}")
-            return {}
-    
-    def needs_reindexing(self, file_path: Path, indexed_info: Dict) -> bool:
-        """
-        Check if a file needs to be reindexed.
-        
-        Args:
-            file_path: Path to the file
-            indexed_info: Information about the indexed version
-        
-        Returns:
-            True if file needs reindexing
-        """
-        # Get current file hash and modification time
-        current_hash, current_mod_time = self.hasher.file_hash(file_path)
-        
-        if current_hash is None:
-            return False  # Can't read file
-        
-        # Check content hash first (most reliable)
-        if indexed_info.get('content_hash'):
-            if current_hash != indexed_info['content_hash']:
-                logger.info(f"File {file_path.name} has changed (hash mismatch)")
-                return True
-        
-        # Check modification time as fallback
-        if indexed_info.get('file_modified'):
-            indexed_mod_time = pd.to_datetime(indexed_info['file_modified'])
-            if current_mod_time > indexed_mod_time.to_pydatetime():
-                logger.info(f"File {file_path.name} has been modified")
-                return True
-        
-        return False
-    
-    def filter_changed_files(self, files: List[Path]) -> Tuple[List[Path], List[Path]]:
-        """
-        Filter files into new and changed categories.
-        
-        Args:
-            files: List of file paths to check
-        
-        Returns:
-            Tuple of (new_files, changed_files)
-        """
-        indexed_files = self.get_indexed_files()
-        docs_folder = self.settings.get_documents_path()
-        
-        new_files = []
-        changed_files = []
-        
-        for file_path in files:
-            # Get relative path for comparison
-            try:
-                rel_path = file_path.relative_to(docs_folder)
-                source_key = str(rel_path)
-            except ValueError:
-                source_key = file_path.name
-            
-            if source_key in indexed_files:
-                # File is indexed, check if it changed
-                if self.needs_reindexing(file_path, indexed_files[source_key]):
-                    changed_files.append(file_path)
-            else:
-                # New file
-                new_files.append(file_path)
-        
-        return new_files, changed_files
-    
-    def remove_old_chunks(self, source: str):
-        """
-        Remove old chunks for a file before reindexing.
-        
-        Args:
-            source: Source file identifier
-        """
+            info = indexed[source]
+            info["chunk_count"] += 1
+            # An incomplete or mixed legacy version must not pass the unchanged check.
+            if info["content_hash"] != row.get("content_hash"):
+                info["content_hash"] = None
+        return indexed
+
+    def get_source_key(self, file_path: Path) -> str:
+        """Preserve the relative path used by the scanner, including subdirectories."""
+        folder = Path(self.settings.documents_folder)
         try:
-            table = self.db_manager.get_table()
-            
-            # Delete old chunks for this source
-            # Note: LanceDB doesn't have direct delete by condition,
-            # so we need to filter and recreate
-            df = table.to_pandas()
-            filtered_df = df[df['source'] != source]
-            
-            # Recreate table with filtered data
-            self.db_manager.db.drop_table(self.settings.table_name)
-            if not filtered_df.empty:
-                self.db_manager.table = self.db_manager.db.create_table(
-                    self.settings.table_name,
-                    data=filtered_df
-                )
-            else:
-                # Create empty table with schema
-                self.db_manager.table = None
-                self.db_manager.table = self.db_manager.get_table()
-            
-            logger.info(f"Removed old chunks for {source}")
-            
-        except Exception as e:
-            logger.error(f"Failed to remove old chunks for {source}: {e}")
+            return file_path.relative_to(folder).as_posix()
+        except ValueError:
+            resolved = file_path.resolve()
+            return resolved.relative_to(folder.resolve()).as_posix() if resolved.is_relative_to(
+                folder.resolve()
+            ) else resolved.as_posix()
+
+    def needs_reindexing(self, file_path: Path, indexed_info: IndexedFile) -> bool:
+        current_hash, modified = self.hasher.file_hash(file_path)
+        previous_modified = indexed_info["file_modified"]
+        return (
+            current_hash is None
+            or current_hash != indexed_info["content_hash"]
+            or (modified is not None and previous_modified is not None and modified > previous_modified)
+        )
+
+    def filter_changed_files(self, files: List[Path]) -> Tuple[List[Path], List[Path]]:
+        """Include unreadable changed paths so staging can report their failure."""
+        indexed = self.get_indexed_files()
+        new_files: list[Path] = []
+        changed_files: list[Path] = []
+        for path in files:
+            source = self.get_source_key(path)
+            if source not in indexed:
+                new_files.append(path)
+            elif self.needs_reindexing(path, indexed[source]):
+                changed_files.append(path)
+        return new_files, changed_files
+
+    def remove_old_chunks(self, source: str) -> None:
+        """Explicit source removal only. Reindexing uses the atomic replacement path."""
+        self.db_manager.delete_by_source(source)

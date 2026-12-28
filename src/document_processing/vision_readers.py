@@ -1,41 +1,76 @@
 import io
-import json
 import logging
 import base64
-from pathlib import Path
-from typing import Optional, List, Dict, Tuple
+from typing import List, Protocol, TypedDict
+from typing_extensions import Unpack
 from PIL import Image
-import fitz  # PyMuPDF
+import pymupdf
 import pdfplumber
 from pypdf import PdfReader
 
 logger = logging.getLogger(__name__)
 
 
+class _ImageDocument(Protocol):
+    def get_page_images(self, page_number: int, /) -> list[tuple[int, Unpack[tuple[object, ...]]]]: ...
+
+
+class _Pixmap(Protocol):
+    @property
+    def n(self) -> int: ...
+    @property
+    def alpha(self) -> int: ...
+    def tobytes(self, output: str, /) -> bytes: ...
+
+
+def _image_refs(document: _ImageDocument, page: int) -> list[int]:
+    return [entry[0] for entry in document.get_page_images(page)]
+
+
+def _png_bytes(pixmap: _Pixmap) -> bytes:
+    if pixmap.n - pixmap.alpha >= 4:
+        return _png_bytes(pymupdf.Pixmap(pymupdf.csRGB, pixmap))
+    return pixmap.tobytes("png")
+
+
+class PDFImage(TypedDict):
+    page: int
+    index: int
+    data: str
+    format: str
+    width: int
+    height: int
+
+
+class PDFTable(TypedDict):
+    page: int
+    index: int
+    data: list[list[str | None]]
+    type: str
+
+
+class PDFContent(TypedDict):
+    text: str
+    images: list[PDFImage]
+    tables: list[PDFTable]
+    metadata: dict[str, int]
+
+
 class VisionDocumentReader:
     """Enhanced document reader with vision capabilities for PDFs."""
     
     def __init__(self):
-        self.extracted_images = []
+        self.extracted_images: list[PDFImage] = []
         
-    def extract_images_from_pdf(self, pdf_bytes: bytes) -> List[Dict]:
+    def extract_images_from_pdf(self, pdf_bytes: bytes) -> List[PDFImage]:
         """Extract images from PDF bytes."""
-        images = []
+        images: list[PDFImage] = []
         try:
-            pdf_document = fitz.open(stream=pdf_bytes, filetype="pdf")
+            pdf_document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
             
-            for page_num, page in enumerate(pdf_document):
-                image_list = page.get_images()
-                
-                for img_index, img in enumerate(image_list):
-                    xref = img[0]
-                    pix = fitz.Pixmap(pdf_document, xref)
-                    
-                    if pix.n - pix.alpha < 4:  # GRAY or RGB
-                        img_data = pix.tobytes("png")
-                    else:  # CMYK: Convert to RGB
-                        pix = fitz.Pixmap(fitz.csRGB, pix)
-                        img_data = pix.tobytes("png")
+            for page_num in range(len(pdf_document)):
+                for img_index, xref in enumerate(_image_refs(pdf_document, page_num)):
+                    img_data = _png_bytes(pymupdf.Pixmap(pdf_document, xref))
                     
                     # Convert to PIL Image
                     img_pil = Image.open(io.BytesIO(img_data))
@@ -54,7 +89,6 @@ class VisionDocumentReader:
                         "height": img_pil.height
                     })
                     
-                    pix = None
                     
             pdf_document.close()
             
@@ -63,9 +97,9 @@ class VisionDocumentReader:
             
         return images
     
-    def extract_tables_from_pdf(self, pdf_bytes: bytes) -> List[Dict]:
+    def extract_tables_from_pdf(self, pdf_bytes: bytes) -> List[PDFTable]:
         """Extract tables from PDF using pdfplumber."""
-        tables = []
+        tables: list[PDFTable] = []
         try:
             with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
                 for page_num, page in enumerate(pdf.pages):
@@ -83,9 +117,9 @@ class VisionDocumentReader:
             
         return tables
     
-    def read_pdf_with_vision(self, pdf_bytes: bytes) -> Dict:
+    def read_pdf_with_vision(self, pdf_bytes: bytes) -> PDFContent:
         """Read PDF with text, images, and tables extraction."""
-        result = {
+        result: PDFContent = {
             "text": "",
             "images": [],
             "tables": [],
@@ -95,7 +129,7 @@ class VisionDocumentReader:
         try:
             # Extract text
             reader = PdfReader(io.BytesIO(pdf_bytes))
-            text_pages = []
+            text_pages: list[str] = []
             for page_num, page in enumerate(reader.pages):
                 page_text = page.extract_text() or ""
                 if page_text:
@@ -121,9 +155,9 @@ class VisionDocumentReader:
             
         return result
     
-    def format_for_indexing(self, pdf_content: Dict) -> str:
+    def format_for_indexing(self, pdf_content: PDFContent) -> str:
         """Format extracted content for text indexing."""
-        parts = []
+        parts: list[str] = []
         
         # Add text content
         if pdf_content["text"]:
@@ -148,6 +182,6 @@ class VisionDocumentReader:
         
         return "\n".join(parts)
     
-    def get_image_for_vision(self, image_data: Dict) -> bytes:
+    def get_image_for_vision(self, image_data: PDFImage) -> bytes:
         """Convert stored image data back to bytes for vision model."""
         return base64.b64decode(image_data["data"])

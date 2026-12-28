@@ -6,12 +6,20 @@ for maintaining long conversations within model context limits.
 """
 
 import logging
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple, TypedDict
 from dataclasses import dataclass
 import tiktoken
 from ..config import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+class ContextOptimization(TypedDict, total=False):
+    original_count: int
+    trimmed_count: int
+    messages_removed: int
+    tokens_saved: int
+    sliding_applied: bool
 
 
 @dataclass
@@ -173,7 +181,7 @@ class ContextManager:
         self,
         messages: List[Dict[str, str]],
         target_history_tokens: Optional[int] = None
-    ) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
+    ) -> Tuple[List[Dict[str, str]], ContextOptimization]:
         """
         Apply sliding window to keep conversation within context limits.
         
@@ -198,7 +206,7 @@ class ContextManager:
             return messages, {}
         
         # Keep messages from the end until we reach target token count
-        kept_messages = []
+        kept_messages: list[dict[str, str]] = []
         current_tokens = 0
         messages_kept = 0
         
@@ -216,7 +224,7 @@ class ContextManager:
         # Combine system messages with kept conversation
         trimmed_messages = system_messages + kept_messages
         
-        sliding_info = {
+        sliding_info: ContextOptimization = {
             'original_count': len(messages),
             'trimmed_count': len(trimmed_messages),
             'messages_removed': len(conversation_messages) - messages_kept,
@@ -235,7 +243,7 @@ class ContextManager:
         messages: List[Dict[str, str]],
         search_results_tokens: int = 0,
         reserve_for_response: int = 2000
-    ) -> Tuple[List[Dict[str, str]], ContextUsage, Dict[str, Any]]:
+    ) -> Tuple[List[Dict[str, str]], ContextUsage, ContextOptimization]:
         """
         Optimize message list for context window, applying sliding window if needed.
         
@@ -249,7 +257,7 @@ class ContextManager:
         """
         # Initial analysis
         context_usage = self.analyze_context_usage(messages, search_results_tokens)
-        optimization_info = {'sliding_applied': False}
+        optimization_info: ContextOptimization = {'sliding_applied': False}
         
         # Check if we need to apply sliding window
         total_with_response = context_usage.total_tokens + reserve_for_response
@@ -281,7 +289,7 @@ class ContextManager:
     
     def get_context_recommendations(self, context_usage: ContextUsage) -> List[str]:
         """Get recommendations based on context usage."""
-        recommendations = []
+        recommendations: list[str] = []
         
         if context_usage.warning_level == 'red':
             recommendations.extend([

@@ -33,7 +33,7 @@ def test_conversation_context():
     print(f"Reformulated: {reformulated}")
     
     # Build messages with history
-    messages = chat_service.build_messages_with_history(
+    messages, _, _ = chat_service.build_messages_with_history(
         system_prompt="You are a helpful assistant.",
         user_prompt=follow_up,
         conversation_history=conversation_history

@@ -37,7 +37,10 @@ class LocalEmbeddings:
     """Exercise real indexing without requiring an Ollama server."""
     model_name = "test-shake768"
 
-    def embed_texts(self, texts):
+    def embed_query(self, query: str) -> list[float]:
+        return self.embed_texts([query])[0]
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
         return [[v / 128 - 1 for v in hashlib.shake_256(text.encode()).digest(768)] for text in texts]
 
 
@@ -69,7 +72,8 @@ def test_incremental_indexing():
         
         # Index the files
         files = list(test_dir.glob("*"))
-        indexer.index_documents(files)
+        with patch("ollama.generate", side_effect=ConnectionError("Offline analyzer")):
+            assert indexer.index_documents(files).ok
         
         # Get indexed documents
         indexed = indexer.incremental_indexer.get_indexed_files()
@@ -82,7 +86,8 @@ def test_incremental_indexing():
         # Step 3: Re-index without changes (should skip all)
         print("\n3️⃣ Re-indexing without changes (should skip all)...")
         print("-" * 40)
-        indexer.index_documents(files)
+        with patch("ollama.generate", side_effect=ConnectionError("Offline analyzer")):
+            assert indexer.index_documents(files).ok
         
         # Step 4: Modify one file and add a new one
         print("\n4️⃣ Modifying doc1.txt and adding doc4.txt...")
@@ -94,7 +99,8 @@ def test_incremental_indexing():
         print("Expected: 1 new, 1 changed, 2 unchanged")
         print("-" * 40)
         files = list(test_dir.glob("*"))
-        indexer.index_documents(files)
+        with patch("ollama.generate", side_effect=ConnectionError("Offline analyzer")):
+            assert indexer.index_documents(files).ok
         
         # Verify final state
         indexed = indexer.incremental_indexer.get_indexed_files()

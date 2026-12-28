@@ -1,16 +1,17 @@
 import logging
 from pathlib import Path
-from typing import Optional, Tuple, Dict
+from typing import Optional, Tuple
 
 import pandas as pd
 import streamlit as st
 
-from .database import DatabaseManager
-from .embeddings import EmbeddingService
+from .database import DatabaseManager, IndexRevision
+from .embeddings import EmbeddingProvider, EmbeddingService
 from .cache import CachedEmbeddingService, get_shared_embedding_cache
 from .hybrid_search import HybridSearch
-from .reranker import Reranker, HybridReranker
+from .reranker import Reranker
 from .query_analyzer import QueryAnalyzer
+from .search_types import SearchFilters, SearchResult, SearchStats
 from .clustering import DocumentClusterer
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ class SearchService:
     def __init__(
         self,
         db_manager: Optional[DatabaseManager] = None,
-        embedding_service: Optional[EmbeddingService] = None,
+        embedding_service: Optional[EmbeddingProvider] = None,
         use_hybrid: bool = True,
         use_reranking: bool = False,
         reranker_model: str = "balanced"
@@ -66,7 +67,9 @@ class SearchService:
         
         # Initialize query analyzer and clusterer for smart search
         self.query_analyzer = QueryAnalyzer()
-        self.clusterer = None  # Will be loaded from indexed data when needed
+        self.clusterer: DocumentClusterer | None = None
+        self.cluster_revision: IndexRevision | None = None
+        self.cluster_ids: list[int] = []
 
     def _load_system_prompt(self) -> str:
         """Load system prompt based on current UI language, with explicit language directive.
@@ -199,7 +202,7 @@ class SearchService:
             if self._system_prompt is None or self._current_locale != current_locale:
                 self._current_locale = current_locale
                 self._system_prompt = self._load_system_prompt()
-        except Exception as e:
+        except Exception:
             # Fallback if locale detection fails
             if self._system_prompt is None:
                 self._system_prompt = self._load_system_prompt()
@@ -212,7 +215,7 @@ class SearchService:
         alpha: float = 0.5,
         rerank_top_k: Optional[int] = None,
         use_smart_filtering: bool = True
-    ) -> Tuple[Optional[pd.DataFrame], Optional[Dict]]:
+    ) -> SearchResult:
         """
         Search for similar documents using hybrid or vector search with optional reranking.
         
@@ -230,7 +233,7 @@ class SearchService:
         try:
             # Analyze query for smart filtering
             query_analysis = None
-            filters = {}
+            filters: SearchFilters = {}
             
             if use_smart_filtering:
                 query_analysis = self.query_analyzer.analyze_query(query)
@@ -238,11 +241,11 @@ class SearchService:
                 
                 # Build filters based on analysis
                 # Use doc_type_hint for soft filtering/boosting
-                if query_analysis.get('doc_type_hint'):
+                if query_analysis['doc_type_hint']:
                     filters['doc_type_hint'] = query_analysis['doc_type_hint']
                 
                 # Use temporal hint for sorting
-                if query_analysis.get('temporal_hint'):
+                if query_analysis['temporal_hint']:
                     filters['temporal_hint'] = query_analysis['temporal_hint']
                 
                 # Use keywords for boosting
@@ -250,7 +253,7 @@ class SearchService:
                     filters['keywords'] = query_analysis['keywords']
             # Stage 1: Focused search with smart filtering
             results = None
-            stats = {"query_analysis": query_analysis} if query_analysis else {}
+            stats: SearchStats = {"query_analysis": query_analysis} if query_analysis else {}
             
             if use_smart_filtering and filters:
                 # Try focused search first
@@ -300,7 +303,10 @@ class SearchService:
                 rerank_start = time.time()
                 
                 # Convert DataFrame to list of dicts for reranking
-                docs = results.to_dict('records')
+                docs = [
+                    {str(key): value for key, value in row.items()}
+                    for row in results.to_dict('records')
+                ]
                 
                 # Rerank documents
                 reranked_docs = self.reranker.rerank_with_metadata(
@@ -335,7 +341,9 @@ class SearchService:
             st.error(f"Search failed: {e}")
             return None, {"error": str(e)}
     
-    def prepare_context(self, query: str, search_results: pd.DataFrame) -> Tuple[str, str, str]:
+    def prepare_context(
+        self, query: str, search_results: pd.DataFrame | None
+    ) -> Tuple[str, str, str] | Tuple[None, None, None]:
         """Prepare context for the LLM."""
         if search_results is None or search_results.empty:
             return None, None, None
@@ -345,7 +353,7 @@ class SearchService:
         
         # Group chunks by source document for cleaner citation display
         from collections import OrderedDict
-        doc_chunks = OrderedDict()
+        doc_chunks: OrderedDict[str, list[int]] = OrderedDict()
         for i, c in enumerate(contexts, 1):
             source = c['source']
             if source not in doc_chunks:
@@ -353,7 +361,7 @@ class SearchService:
             doc_chunks[source].append(i)
         
         # Format citations to show documents with their chunk counts
-        citation_lines = []
+        citation_lines: list[str] = []
         for doc_num, (doc_name, chunk_nums) in enumerate(doc_chunks.items(), 1):
             if len(chunk_nums) == 1:
                 citation_lines.append(f"[{doc_num}] **{doc_name}** (1 relevant section)")
@@ -362,7 +370,7 @@ class SearchService:
         
         # Ensure the prompt is loaded only when we actually need it
         self._ensure_system_prompt()
-        system = self._system_prompt
+        system = self._system_prompt or self._load_system_prompt()
         
         user = f"Question: {query}\n\nContext:\n" + "\n".join(bullets)
         
@@ -374,8 +382,8 @@ class SearchService:
         k: int,
         search_mode: str,
         alpha: float,
-        filters: Dict
-    ) -> Tuple[Optional[pd.DataFrame], Dict]:
+        filters: SearchFilters
+    ) -> SearchResult:
         """
         Perform search with smart filtering based on clusters and metadata.
         
@@ -390,7 +398,7 @@ class SearchService:
             Tuple of (filtered results, statistics)
         """
         import numpy as np
-        stats = {"filtering": "enabled", "filters_applied": filters}
+        stats: SearchStats = {"filtering": "enabled", "filters_applied": filters}
         
         try:
             # Get query embedding
@@ -399,8 +407,8 @@ class SearchService:
                 return None, {"error": "Failed to generate query embedding"}
             
             # Load cluster information if available
-            table = self.db_manager.get_table()
-            all_data = table.to_pandas()
+            revision = self.db_manager.revision()
+            all_data = self.db_manager.to_dataframe()
             
             if all_data.empty:
                 return None, {"error": "No indexed documents"}
@@ -409,29 +417,29 @@ class SearchService:
             cluster_filter = None
             if 'cluster_id' in all_data.columns and len(all_data['cluster_id'].unique()) > 1:
                 # Initialize clusterer with saved cluster centers if needed
-                if self.clusterer is None:
+                if self.clusterer is None or self.cluster_revision != revision:
+                    # Removed documents can leave non-contiguous cluster IDs. Keep
+                    # the real IDs beside their representative vectors.
+                    representatives = (
+                        all_data.dropna(subset=["cluster_id"])
+                        .drop_duplicates("cluster_id")
+                        .sort_values("cluster_id")
+                    )
                     self.clusterer = DocumentClusterer()
-                    # Get unique cluster centers from data
-                    cluster_centers = []
-                    for cluster_id in sorted(all_data['cluster_id'].unique()):
-                        cluster_data = all_data[all_data['cluster_id'] == cluster_id]
-                        if not cluster_data.empty:
-                            # Use first vector as approximation of center
-                            center = np.array(cluster_data.iloc[0]['vector'])
-                            cluster_centers.append(center)
-                    
-                    if cluster_centers:
-                        self.clusterer.cluster_centers = np.array(cluster_centers)
-                        self.clusterer.n_clusters = len(cluster_centers)
-                
+                    self.cluster_ids = [int(value) for value in representatives["cluster_id"]]
+                    if self.cluster_ids:
+                        self.clusterer.cluster_centers = np.stack(representatives["vector"].tolist())
+                        self.clusterer.n_clusters = len(self.cluster_ids)
+                    self.cluster_revision = revision
+
                 # Find nearest clusters
                 if self.clusterer and self.clusterer.cluster_centers is not None:
                     query_embedding_np = np.array(query_embedding)
                     nearest_clusters = self.clusterer.find_nearest_clusters(
                         query_embedding_np, top_k=2
                     )
-                    cluster_filter = nearest_clusters
-                    stats['clusters_searched'] = nearest_clusters
+                    cluster_filter = [self.cluster_ids[position] for position in nearest_clusters]
+                    stats['clusters_searched'] = cluster_filter
             
             # Apply filters to create search subset
             filtered_data = all_data.copy()  # Create a copy to avoid SettingWithCopyWarning
@@ -442,24 +450,21 @@ class SearchService:
                 stats['cluster_filtered_count'] = len(filtered_data)
             
             # Apply soft filtering/boosting based on doc type hint
-            if filters.get('doc_type_hint') and 'doc_type' in filtered_data.columns:
-                # Boost documents matching the doc type hint
-                doc_type_hint = filters['doc_type_hint']
+            doc_type_hint = filters.get('doc_type_hint')
+            if doc_type_hint and 'doc_type' in filtered_data.columns:
                 # Priority order: exact match > source name match > partial match
                 if doc_type_hint == 'meeting':
                     # For meeting queries, strongly prioritize files with "meeting" in the name
-                    filtered_data['boost_score'] = filtered_data.apply(
-                        lambda row: (
-                            5.0 if 'meeting' in str(row.get('source', '')).lower() else
-                            3.0 if row.get('doc_type') == 'meeting' else
-                            1.0 if 'meeting' in str(row.get('chunk', '')).lower()[:200] else
-                            0.0
-                        ), axis=1
-                    )
+                    filtered_data['boost_score'] = [
+                        5.0 if 'meeting' in str(source).lower() else
+                        3.0 if kind == 'meeting' else
+                        1.0 if 'meeting' in str(chunk).lower()[:200] else 0.0
+                        for source, kind, chunk in zip(
+                            filtered_data['source'], filtered_data['doc_type'], filtered_data['chunk']
+                        )
+                    ]
                 else:
-                    filtered_data['boost_score'] = filtered_data['doc_type'].apply(
-                        lambda x: 2.0 if x == doc_type_hint else 0.0
-                    )
+                    filtered_data['boost_score'] = filtered_data['doc_type'].eq(doc_type_hint) * 2.0
                 stats['doc_type_boost'] = doc_type_hint
             else:
                 filtered_data['boost_score'] = 0.0
@@ -471,24 +476,25 @@ class SearchService:
                 stats['temporal_sort'] = 'recent'
             
             # Boost by keywords in content or metadata
-            if filters.get('keywords'):
-                keyword_boost = 0.0
-                for keyword in filters['keywords']:
+            keywords = filters.get('keywords')
+            if keywords:
+                for keyword in keywords:
                     keyword_lower = keyword.lower()
                     # Check in source name (highest boost)
-                    filtered_data['boost_score'] += filtered_data['source'].apply(
-                        lambda x: 1.5 if keyword_lower in str(x).lower() else 0.0
-                    )
-                    # Check in keywords field
+                    filtered_data['boost_score'] += [
+                        1.5 if keyword_lower in str(source).lower() else 0.0
+                        for source in filtered_data['source']
+                    ]
                     if 'doc_keywords' in filtered_data.columns:
-                        filtered_data['boost_score'] += filtered_data['doc_keywords'].apply(
-                            lambda x: 1.0 if pd.notna(x) and keyword_lower in str(x).lower() else 0.0
-                        )
-                    # Check in chunk content (lower boost)
-                    filtered_data['boost_score'] += filtered_data['chunk'].apply(
-                        lambda x: 0.5 if keyword_lower in str(x).lower()[:500] else 0.0
-                    )
-                stats['keyword_boost'] = filters['keywords']
+                        filtered_data['boost_score'] += [
+                            1.0 if pd.notna(value) and keyword_lower in str(value).lower() else 0.0
+                            for value in filtered_data['doc_keywords']
+                        ]
+                    filtered_data['boost_score'] += [
+                        0.5 if keyword_lower in str(chunk).lower()[:500] else 0.0
+                        for chunk in filtered_data['chunk']
+                    ]
+                stats['keyword_boost'] = keywords
             
             if filtered_data.empty:
                 logger.info("No documents match filters, returning None")
@@ -517,7 +523,7 @@ class SearchService:
                 )
                 
                 # Combine similarity with boost scores
-                boost_scores = filtered_data['boost_score'].values if 'boost_score' in filtered_data.columns else np.zeros(len(filtered_data))
+                boost_scores = np.asarray(filtered_data['boost_score'], dtype=float)
                 # Normalize boost scores to 0-0.3 range to not overwhelm similarity
                 max_boost = max(boost_scores.max(), 1.0)
                 normalized_boosts = (boost_scores / max_boost) * 0.3
@@ -532,7 +538,7 @@ class SearchService:
                 stats['mode'] = 'vector_filtered'
                 stats['filtered_search_space'] = len(filtered_data)
             
-            stats['results_count'] = len(results) if results is not None else 0
+            stats['results_count'] = len(results)
             return results, stats
             
         except Exception as e:
