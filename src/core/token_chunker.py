@@ -5,10 +5,22 @@ Supports multiple tokenization models and respects model context windows.
 
 import tiktoken
 import spacy
-from typing import List, Optional, Tuple
+from typing import List, Tuple, TypedDict
+from typing_extensions import NotRequired
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+class TokenChunk(TypedDict):
+    text: str
+    token_count: int
+    method: str
+    start_token: NotRequired[int]
+    end_token: NotRequired[int]
+    start_line: NotRequired[int]
+    end_line: NotRequired[int]
+    language: NotRequired[str]
 
 
 class TokenChunker:
@@ -69,7 +81,7 @@ class TokenChunker:
         if len(tokens) <= max_tokens:
             return [(text, 0, len(tokens))]
         
-        chunks = []
+        chunks: list[tuple[str, int, int]] = []
         stride = max(1, max_tokens - overlap_tokens)  # Ensure stride is at least 1
         
         for i in range(0, len(tokens), stride):
@@ -95,7 +107,7 @@ class TokenChunker:
         max_tokens: int = 512,
         overlap_tokens: int = 50,
         respect_sentences: bool = True
-    ) -> List[dict]:
+    ) -> List[TokenChunk]:
         """
         Smart chunking that respects sentence boundaries.
         
@@ -126,8 +138,8 @@ class TokenChunker:
         doc = self.nlp(text)
         sentences = [sent.text for sent in doc.sents]
         
-        chunks = []
-        current_chunk = []
+        chunks: list[TokenChunk] = []
+        current_chunk: list[str] = []
         current_tokens = 0
         chunk_start_token = 0
         total_tokens_processed = 0
@@ -150,7 +162,7 @@ class TokenChunker:
                 # Start new chunk with overlap
                 if overlap_tokens > 0 and len(current_chunk) > 0:
                     # Calculate how many sentences to keep for overlap
-                    overlap_sentences = []
+                    overlap_sentences: list[str] = []
                     overlap_token_count = 0
                     
                     for sent in reversed(current_chunk):
@@ -194,7 +206,7 @@ class TokenChunker:
         language: str = "python",
         max_tokens: int = 512,
         overlap_tokens: int = 100
-    ) -> List[dict]:
+    ) -> List[TokenChunk]:
         """
         Special chunking for code that tries to preserve function/class boundaries.
         
@@ -210,8 +222,8 @@ class TokenChunker:
         # For now, use line-based chunking for code
         lines = code.split('\n')
         
-        chunks = []
-        current_chunk_lines = []
+        chunks: list[TokenChunk] = []
+        current_chunk_lines: list[str] = []
         current_tokens = 0
         chunk_start_line = 0
         
@@ -232,7 +244,7 @@ class TokenChunker:
                 
                 # Calculate overlap
                 if overlap_tokens > 0:
-                    overlap_lines = []
+                    overlap_lines: list[str] = []
                     overlap_token_count = 0
                     
                     for line_text in reversed(current_chunk_lines):
@@ -273,7 +285,7 @@ class TokenChunker:
         text: str,
         doc_type: str = "general",
         max_tokens: int = 512
-    ) -> List[dict]:
+    ) -> List[TokenChunk]:
         """
         Adaptive chunking based on document type.
         
@@ -348,7 +360,7 @@ class ChunkOptimizer:
     @classmethod
     def validate_chunks(
         cls,
-        chunks: List[dict],
+        chunks: List[TokenChunk],
         model_name: str
     ) -> Tuple[bool, List[str]]:
         """
@@ -361,7 +373,7 @@ class ChunkOptimizer:
         Returns:
             Tuple of (is_valid, list_of_warnings)
         """
-        warnings = []
+        warnings: list[str] = []
         max_chunk_size = cls.get_optimal_chunk_size(model_name)
         
         for i, chunk in enumerate(chunks):

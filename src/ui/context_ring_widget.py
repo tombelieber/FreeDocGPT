@@ -5,10 +5,8 @@ Shows real-time context usage near the chat input with color-coded warnings
 and expandable details. Designed to be unobtrusive but informative.
 """
 
-import streamlit as st
 import streamlit.components.v1 as components
-from typing import List, Optional
-from ..core.context_manager import ContextUsage
+from ..core.context_manager import ContextOptimization, ContextUsage
 from .i18n import t
 
 
@@ -64,7 +62,7 @@ def render_context_ring(
         <!-- Status Text -->
         <div style="flex-grow: 1; min-width: 0;">
             <div style="font-size: 12px; font-weight: 500; color: #374151;">
-{t("context.memory_label", "Memory: {used} / {total} tokens", used=_format_tokens(context_usage.total_tokens), total=_format_tokens(context_usage.total_tokens + context_usage.free_tokens))}
+{t("context.memory_label", "Memory: {used} / {total} tokens", used=format_tokens(context_usage.total_tokens), total=format_tokens(context_usage.total_tokens + context_usage.free_tokens))}
             </div>
             <div style="font-size: 10px; color: #6B7280;">
                 {_get_status_message(context_usage)}
@@ -227,20 +225,6 @@ def render_inline_context_badge(
     ring_color = colors.get(context_usage.warning_level, colors['green'])
     percentage = min(100, int(context_usage.usage_percentage * 100))
     
-    # Get a short status with emoji
-    if context_usage.warning_level == 'red':
-        status_icon = "🔴"
-        bg_color = "rgba(239, 68, 68, 0.1)"
-        border_color = "#EF4444"
-    elif context_usage.warning_level == 'yellow':
-        status_icon = "🟡"
-        bg_color = "rgba(245, 158, 11, 0.1)"
-        border_color = "#F59E0B"
-    else:
-        status_icon = "🟢"
-        bg_color = "rgba(16, 185, 129, 0.1)"
-        border_color = "#10B981"
-    
     # Match Streamlit's dark theme button styling exactly
     badge_html = f"""
     <div style="display: inline-flex; align-items: center; justify-content: center;
@@ -309,7 +293,7 @@ def _get_mini_status(context_usage: ContextUsage) -> str:
 
 def _get_detailed_recommendations(context_usage: ContextUsage) -> str:
     """Get detailed recommendations HTML."""
-    recommendations = []
+    recommendations: list[str] = []
     
     if context_usage.warning_level == 'red':
         recommendations.extend([
@@ -340,7 +324,7 @@ def _safe_percentage(part: int, total: int) -> float:
     return min(100, (part / total) * 100)
 
 
-def _format_tokens(token_count: int) -> str:
+def format_tokens(token_count: int) -> str:
     """Format token count in human-readable format (e.g., 1.2k, 13k, 128k)."""
     if token_count < 1000:
         return str(token_count)
@@ -354,7 +338,7 @@ def _format_tokens(token_count: int) -> str:
 
 def render_context_warning_banner(
     context_usage: ContextUsage,
-    optimization_info: dict
+    optimization_info: ContextOptimization
 ) -> None:
     """
     Render a banner when sliding window has been applied.
@@ -379,7 +363,7 @@ def render_context_warning_banner(
                     {t("context.memory_optimized", "Memory Optimized")}
                 </div>
                 <div style="font-size: 11px; color: #A16207; margin-top: 2px;">
-                    Removed {messages_removed} older messages ({_format_tokens(tokens_saved)} tokens) to maintain performance
+                    Removed {messages_removed} older messages ({format_tokens(tokens_saved)} tokens) to maintain performance
                 </div>
             </div>
         </div>

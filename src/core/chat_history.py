@@ -3,11 +3,38 @@ import logging
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any
-
-import pandas as pd
+from typing import List, Optional, TypedDict
 
 logger = logging.getLogger(__name__)
+
+
+class ConversationMetadata(TypedDict):
+    name: str
+    created_at: str
+    updated_at: str
+    message_count: int
+    keywords: list[str]
+    pinned: bool
+    archived: bool
+
+
+class ConversationSummary(ConversationMetadata):
+    id: str
+
+
+class ConversationMatch(ConversationSummary):
+    relevance_score: int
+
+
+class Conversation(ConversationSummary):
+    messages: list[dict[str, str]]
+    metadata: dict[str, object]
+
+
+class HistoryIndex(TypedDict):
+    conversations: dict[str, ConversationMetadata]
+    created_at: str
+    version: str
 
 
 class ChatHistoryManager:
@@ -32,7 +59,7 @@ class ChatHistoryManager:
     
     def _initialize_metadata(self):
         """Initialize the metadata index file."""
-        metadata = {
+        metadata: HistoryIndex = {
             "conversations": {},
             "created_at": datetime.now().isoformat(),
             "version": "1.0"
@@ -52,7 +79,7 @@ class ChatHistoryManager:
         with open(self.settings_file, 'w', encoding='utf-8') as f:
             json.dump(settings, f, indent=2, ensure_ascii=False)
     
-    def _load_metadata(self) -> Dict:
+    def _load_metadata(self) -> HistoryIndex:
         """Load conversation metadata."""
         try:
             with open(self.metadata_file, 'r', encoding='utf-8') as f:
@@ -62,7 +89,7 @@ class ChatHistoryManager:
             self._initialize_metadata()
             return self._load_metadata()
     
-    def _save_metadata(self, metadata: Dict):
+    def _save_metadata(self, metadata: HistoryIndex):
         """Save conversation metadata."""
         try:
             with open(self.metadata_file, 'w', encoding='utf-8') as f:
@@ -74,7 +101,7 @@ class ChatHistoryManager:
         """Generate a unique conversation ID."""
         return str(uuid.uuid4())
     
-    def _generate_auto_name(self, messages: List[Dict], strategy: str = "first_message") -> str:
+    def _generate_auto_name(self, messages: list[dict[str, str]], strategy: str = "first_message") -> str:
         """Generate an automatic name for the conversation."""
         if not messages:
             return "Empty Conversation"
@@ -96,7 +123,7 @@ class ChatHistoryManager:
         else:
             return first_message[:50] + ("..." if len(first_message) > 50 else "")
     
-    def _extract_keywords(self, messages: List[Dict]) -> List[str]:
+    def _extract_keywords(self, messages: list[dict[str, str]]) -> List[str]:
         """Extract keywords from conversation for search indexing."""
         # Simple keyword extraction - can be enhanced later
         all_text = " ".join([
@@ -127,10 +154,10 @@ class ChatHistoryManager:
     
     def save_conversation(
         self, 
-        messages: List[Dict], 
+        messages: list[dict[str, str]],
         conversation_name: Optional[str] = None,
         conversation_id: Optional[str] = None,
-        metadata: Optional[Dict] = None
+        metadata: Optional[dict[str, object]] = None
     ) -> str:
         """Save a conversation to history.
         
@@ -153,7 +180,7 @@ class ChatHistoryManager:
         
         # Load existing conversation to preserve created_at and other data
         existing_data = self.load_conversation(conversation_id) if conversation_id else None
-        created_at = existing_data.get("created_at") if existing_data else datetime.now().isoformat()
+        created_at = existing_data["created_at"] if existing_data else datetime.now().isoformat()
         
         # Generate name if not provided
         if conversation_name is None:
@@ -164,10 +191,10 @@ class ChatHistoryManager:
                 # Generate new name for new conversations
                 settings = self._load_settings()
                 strategy = settings.get("default_name_strategy", "first_message")
-                conversation_name = self._generate_auto_name(messages, strategy)
+                conversation_name = self._generate_auto_name(messages, str(strategy))
         
         # Create conversation data
-        conversation_data = {
+        conversation_data: Conversation = {
             "id": conversation_id,
             "name": conversation_name,
             "messages": messages,
@@ -205,7 +232,7 @@ class ChatHistoryManager:
         logger.info(f"Saved conversation '{conversation_name}' with ID: {conversation_id}")
         return conversation_id
     
-    def auto_save_conversation(self, messages: List[Dict], conversation_id: Optional[str] = None) -> str:
+    def auto_save_conversation(self, messages: list[dict[str, str]], conversation_id: Optional[str] = None) -> str:
         """Auto-save conversation (LobeHub/ChatGPT style).
         
         This creates a new conversation on first message or updates existing one.
@@ -224,7 +251,7 @@ class ChatHistoryManager:
             # Don't pass conversation_name - let it auto-generate or keep existing
         )
     
-    def load_conversation(self, conversation_id: str) -> Optional[Dict]:
+    def load_conversation(self, conversation_id: str) -> Optional[Conversation]:
         """Load a conversation by ID.
         
         Args:
@@ -245,7 +272,7 @@ class ChatHistoryManager:
             logger.error(f"Failed to load conversation {conversation_id}: {e}")
             return None
     
-    def list_conversations(self, limit: Optional[int] = None, include_archived: bool = False) -> List[Dict]:
+    def list_conversations(self, limit: Optional[int] = None, include_archived: bool = False) -> list[ConversationSummary]:
         """List all conversations with metadata.
         
         Args:
@@ -256,7 +283,7 @@ class ChatHistoryManager:
             List of conversation metadata, sorted by pinned then updated_at descending
         """
         metadata_index = self._load_metadata()
-        conversations = []
+        conversations: list[ConversationSummary] = []
         
         for conv_id, conv_meta in metadata_index["conversations"].items():
             # Skip archived conversations unless requested
@@ -423,7 +450,7 @@ class ChatHistoryManager:
         logger.info(f"{action} conversation: {conversation_id}")
         return True
     
-    def search_conversations(self, query: str, limit: int = 20) -> List[Dict]:
+    def search_conversations(self, query: str, limit: int = 20) -> list[ConversationMatch]:
         """Search conversations by content or name.
         
         Args:
@@ -434,7 +461,7 @@ class ChatHistoryManager:
             List of matching conversations with relevance scores
         """
         query_lower = query.lower()
-        results = []
+        results: list[ConversationMatch] = []
         
         for conv_meta in self.list_conversations():
             conv_id = conv_meta["id"]
@@ -488,7 +515,7 @@ class ChatHistoryManager:
         
         return f"Conversation with {len(messages)} messages"
     
-    def _load_settings(self) -> Dict:
+    def _load_settings(self) -> dict[str, object]:
         """Load chat history settings."""
         try:
             with open(self.settings_file, 'r', encoding='utf-8') as f:
@@ -497,7 +524,7 @@ class ChatHistoryManager:
             self._initialize_settings()
             return self._load_settings()
     
-    def update_settings(self, new_settings: Dict):
+    def update_settings(self, new_settings: dict[str, object]):
         """Update chat history settings."""
         current_settings = self._load_settings()
         current_settings.update(new_settings)

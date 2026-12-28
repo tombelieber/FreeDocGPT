@@ -11,7 +11,8 @@ class TextChunker:
     def chunk_text(text: str, chunk_chars: int = 1200, overlap: int = 200) -> List[str]:
         """Split text into overlapping chunks."""
         text = " ".join(text.split())
-        chunks, start, n = [], 0, len(text)
+        chunks: list[str] = []
+        start, n = 0, len(text)
         
         while start < n:
             end = min(n, start + chunk_chars)
@@ -34,7 +35,7 @@ class TextChunker:
             # Simple chunking if no code blocks
             return TextChunker.chunk_text(text, chunk_chars, overlap)
         
-        chunks = []
+        chunks: list[str] = []
         parts = text.split("```")
         
         for i, part in enumerate(parts):

@@ -1,7 +1,7 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Set
+from typing import Set, TypedDict
 
 from dotenv import load_dotenv
 
@@ -20,6 +20,12 @@ def _getenv(key: str, default: str) -> str:
         return default
     value_str = str(value).strip()
     return value_str if value_str != "" else default
+
+
+class DocumentParams(TypedDict):
+    chunk_size: int
+    overlap: int
+    emoji: str
 
 
 @dataclass
@@ -47,7 +53,7 @@ class Settings:
     })
     
     # Document type configurations
-    doc_type_params: dict = field(default_factory=lambda: {
+    doc_type_params: dict[str, DocumentParams] = field(default_factory=lambda: {
         "meeting": {"chunk_size": 800, "overlap": 100, "emoji": "📝"},
         "prd": {"chunk_size": 1500, "overlap": 300, "emoji": "📋"},
         "technical": {"chunk_size": 1800, "overlap": 400, "emoji": "💻"},
@@ -56,7 +62,7 @@ class Settings:
     })
     
     # Language configurations
-    language_adjustments: dict = field(default_factory=lambda: {
+    language_adjustments: dict[str, dict[str, float]] = field(default_factory=lambda: {
         "cjk": {"chunk_multiplier": 0.7, "overlap_multiplier": 0.8},
         "mixed": {"chunk_multiplier": 0.85, "overlap_multiplier": 1.0}
     })

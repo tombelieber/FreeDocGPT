@@ -95,8 +95,7 @@ class MetaQueryHandler:
         """
         try:
             # Get indexed documents information
-            table = self.db_manager.get_table()
-            df = table.to_pandas()
+            df = self.db_manager.to_dataframe()
             
             if df.empty:
                 return {
@@ -130,7 +129,7 @@ class MetaQueryHandler:
             
             elif query_type == 'list':
                 # Format document list
-                doc_list = []
+                doc_list: list[str] = []
                 for _, row in doc_stats.iterrows():
                     doc_info = f"• **{row['document']}**"
                     if pd.notna(row['type']):
@@ -188,8 +187,7 @@ class MetaQueryHandler:
     def get_quick_stats(self) -> str:
         """Get a quick one-line summary of indexed documents."""
         try:
-            table = self.db_manager.get_table()
-            df = table.to_pandas()
+            df = self.db_manager.to_dataframe()
             
             if df.empty:
                 return "No documents indexed"

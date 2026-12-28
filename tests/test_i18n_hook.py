@@ -8,7 +8,7 @@ HOOK = Path(__file__).resolve().parents[1] / ".githooks" / "pre-commit"
 
 
 class HookTests(unittest.TestCase):
-    def invoke(self, path):
+    def invoke(self, path: str | Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["/bin/bash", str(HOOK)], cwd=path, env={"PATH": str(path)},
             text=True, capture_output=True, check=False,

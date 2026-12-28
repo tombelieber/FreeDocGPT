@@ -64,7 +64,7 @@ def test_sliding_window_trigger():
     chat_service.context_manager = context_manager
     
     # Create a longer conversation to trigger sliding window
-    long_conversation = []
+    long_conversation: list[dict[str, str]] = []
     for i in range(10):
         long_conversation.extend([
             {"role": "user", "content": f"Question {i+1}: " + "This is a long question with many words to increase token count. " * 5},

@@ -5,7 +5,6 @@ Tests token chunking, reranking, async processing, caching, and query expansion
 """
 
 import sys
-import time
 import asyncio
 from pathlib import Path
 
@@ -48,7 +47,7 @@ except Exception as e:
 # Test 2: Reranking models
 print("\n2. Testing Reranking Models...")
 try:
-    from src.core.reranker import Reranker, HybridReranker
+    from src.core.reranker import Reranker
     
     reranker = Reranker("fast")
     
@@ -79,23 +78,23 @@ except Exception as e:
 # Test 3: Async/Batch Processing
 print("\n3. Testing Async/Batch Processing...")
 try:
-    from src.core.async_processor import AsyncDocumentProcessor, BatchEmbeddingProcessor
+    from src.core.async_processor import AsyncDocumentProcessor
     
-    async def exercise_async_batch():
+    async def exercise_async_batch() -> bool:
         processor = AsyncDocumentProcessor(io_workers=2, compute_workers=4)
         
         # Create test files
         test_dir = Path("test_async")
         test_dir.mkdir(exist_ok=True)
         
-        test_files = []
+        test_files: list[Path] = []
         for i in range(3):
             file_path = test_dir / f"test_{i}.txt"
             file_path.write_text(f"Test content {i}")
             test_files.append(file_path)
         
         # Test async processing
-        def process_func(content):
+        def process_func(content: str) -> int:
             return len(content)
         
         results = await processor.process_documents(test_files, process_func)
@@ -121,7 +120,7 @@ except Exception as e:
 # Test 4: Caching Strategy
 print("\n4. Testing Caching Strategy...")
 try:
-    from src.core.cache import EmbeddingCache, SearchResultCache, CacheManager
+    from src.core.cache import EmbeddingCache, SearchResultCache
     
     # Test embedding cache
     cache = EmbeddingCache(cache_dir=".test_cache/embeddings")

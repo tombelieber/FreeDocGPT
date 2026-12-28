@@ -4,9 +4,6 @@ Simplified Phase 2 test to verify basic functionality
 """
 
 import sys
-import time
-import asyncio
-from pathlib import Path
 
 print("=" * 60)
 print("Phase 2 Feature Verification")
@@ -18,7 +15,7 @@ failed = 0
 # Test 1: Token-based chunking
 print("\n1. Token-based Chunking...")
 try:
-    from src.core.token_chunker import TokenChunker, ChunkOptimizer
+    from src.core.token_chunker import TokenChunker
     chunker = TokenChunker(use_spacy=False)  # Skip spacy for simplicity
     text = "This is a test. " * 50
     chunks = chunker.chunk_by_tokens(text, max_tokens=50)
@@ -32,6 +29,7 @@ except Exception as e:
 print("\n2. Reranking Models...")
 try:
     from src.core.reranker import Reranker
+    assert callable(Reranker.rerank)
     print("✅ Reranker module imported successfully")
     passed += 1
 except Exception as e:

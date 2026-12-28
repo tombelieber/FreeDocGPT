@@ -5,13 +5,18 @@ Leverages M1 efficiency and performance cores effectively.
 
 import asyncio
 import aiofiles
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Callable, Tuple
+from typing import List, Dict, Any, Optional, Callable
 import logging
 import time
 from dataclasses import dataclass
-import numpy as np
+from .embeddings import EmbeddingProvider
+from .indexer import DocumentIndexer
+from .search import SearchService
+from .search_types import SearchResult
+from .database import ChunkRow
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +73,8 @@ class AsyncDocumentProcessor:
     async def process_documents(
         self,
         file_paths: List[Path],
-        process_func: Callable,
-        **kwargs
+        process_func: Callable[..., object],
+        **kwargs: object
     ) -> List[ProcessingResult]:
         """
         Process multiple documents in parallel.
@@ -82,7 +87,7 @@ class AsyncDocumentProcessor:
         Returns:
             List of processing results
         """
-        results = []
+        results: list[ProcessingResult] = []
         
         # Process in batches
         for i in range(0, len(file_paths), self.batch_size):
@@ -98,8 +103,8 @@ class AsyncDocumentProcessor:
     async def _process_batch(
         self,
         file_paths: List[Path],
-        process_func: Callable,
-        **kwargs
+        process_func: Callable[..., object],
+        **kwargs: object
     ) -> List[ProcessingResult]:
         """
         Process a batch of documents.
@@ -112,15 +117,13 @@ class AsyncDocumentProcessor:
         Returns:
             List of results for the batch
         """
-        tasks = []
-        for file_path in file_paths:
-            task = self._process_single_document(file_path, process_func, **kwargs)
-            tasks.append(task)
-        
+        tasks = [
+            self._process_single_document(path, process_func, **kwargs) for path in file_paths
+        ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         # Convert results to ProcessingResult objects
-        processed_results = []
+        processed_results: list[ProcessingResult] = []
         for file_path, result in zip(file_paths, results):
             if isinstance(result, Exception):
                 processed_results.append(
@@ -130,6 +133,8 @@ class AsyncDocumentProcessor:
                         error=str(result)
                     )
                 )
+            elif isinstance(result, BaseException):
+                raise result
             else:
                 processed_results.append(result)
         
@@ -138,8 +143,8 @@ class AsyncDocumentProcessor:
     async def _process_single_document(
         self,
         file_path: Path,
-        process_func: Callable,
-        **kwargs
+        process_func: Callable[..., object],
+        **kwargs: object
     ) -> ProcessingResult:
         """
         Process a single document.
@@ -162,9 +167,7 @@ class AsyncDocumentProcessor:
             loop = asyncio.get_event_loop()
             data = await loop.run_in_executor(
                 self.compute_executor,
-                process_func,
-                content,
-                **kwargs
+                partial(process_func, content, **kwargs)
             )
             
             processing_time = time.time() - start_time
@@ -196,7 +199,7 @@ class AsyncDocumentProcessor:
 class BatchEmbeddingProcessor:
     """Batch processing for embeddings generation."""
     
-    def __init__(self, embedding_service, batch_size: int = 32):
+    def __init__(self, embedding_service: EmbeddingProvider, batch_size: int = 32):
         """
         Initialize batch embedding processor.
         
@@ -222,7 +225,7 @@ class BatchEmbeddingProcessor:
         Returns:
             List of embeddings
         """
-        embeddings = []
+        embeddings: list[list[float]] = []
         total_batches = (len(texts) + self.batch_size - 1) // self.batch_size
         
         for i in range(0, len(texts), self.batch_size):
@@ -248,7 +251,7 @@ class BatchEmbeddingProcessor:
 class ParallelSearchProcessor:
     """Parallel processing for search operations."""
     
-    def __init__(self, search_service, max_workers: int = 4):
+    def __init__(self, search_service: SearchService, max_workers: int = 4):
         """
         Initialize parallel search processor.
         
@@ -264,7 +267,7 @@ class ParallelSearchProcessor:
         queries: List[str],
         k: int = 5,
         search_mode: str = "hybrid"
-    ) -> List[Tuple[Any, Dict]]:
+    ) -> List[SearchResult]:
         """
         Execute multiple searches in parallel.
         
@@ -276,22 +279,13 @@ class ParallelSearchProcessor:
         Returns:
             List of (results, stats) tuples
         """
-        tasks = []
-        loop = asyncio.get_event_loop()
-        
-        for query in queries:
-            task = loop.run_in_executor(
-                self.executor,
-                self.search_service.search_similar,
-                query,
-                k,
-                search_mode
-            )
-            tasks.append(task)
-        
-        results = await asyncio.gather(*tasks)
-        return results
-    
+        loop = asyncio.get_running_loop()
+        tasks = [
+            loop.run_in_executor(self.executor, self.search_service.search_similar, query, k, search_mode)
+            for query in queries
+        ]
+        return list(await asyncio.gather(*tasks))
+
     def __del__(self):
         """Cleanup executor."""
         self.executor.shutdown(wait=False)
@@ -302,7 +296,7 @@ class AsyncIndexer:
     
     def __init__(
         self,
-        indexer,
+        indexer: DocumentIndexer,
         async_processor: Optional[AsyncDocumentProcessor] = None,
         batch_processor: Optional[BatchEmbeddingProcessor] = None
     ):
@@ -340,17 +334,16 @@ class AsyncIndexer:
         start_time = time.time()
         
         # Process documents in parallel
-        process_func = lambda text: self.indexer.text_chunker.chunk_text(
-            text, chunk_size, overlap
-        )
+        def process_func(text: str) -> list[str]:
+            return self.indexer.text_chunker.chunk_text(text, chunk_size, overlap)
         
         results = await self.async_processor.process_documents(
             file_paths, process_func
         )
         
         # Collect all chunks
-        all_chunks = []
-        successful_files = []
+        all_chunks: list[dict[str, str]] = []
+        successful_files: list[Path] = []
         
         for result in results:
             if result.success and result.data:
@@ -382,7 +375,7 @@ class AsyncIndexer:
     
     async def _add_to_database(
         self,
-        chunks: List[Dict],
+        chunks: list[dict[str, str]],
         embeddings: List[List[float]]
     ):
         """
@@ -403,13 +396,13 @@ class AsyncIndexer:
     
     def _add_to_database_sync(
         self,
-        chunks: List[Dict],
+        chunks: list[dict[str, str]],
         embeddings: List[List[float]]
     ):
         """Synchronous database addition."""
-        rows = []
+        rows: list[ChunkRow] = []
         for chunk, embedding in zip(chunks, embeddings):
-            row = {
+            row: ChunkRow = {
                 'id': int(time.time() * 1e6),
                 'source': chunk['source'],
                 'chunk': chunk['chunk'],

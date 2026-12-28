@@ -4,7 +4,7 @@ Uses multiple techniques to expand and improve queries.
 """
 
 import logging
-from typing import List, Set, Dict, Optional
+from typing import List, TypedDict, Optional
 import re
 from dataclasses import dataclass
 
@@ -112,9 +112,9 @@ class QueryExpander:
         words = query_lower.split()
         
         # Collect expansions
-        synonyms = []
-        related_terms = []
-        variations = []
+        synonyms: list[str] = []
+        related_terms: list[str] = []
+        variations: list[str] = []
         
         for word in words:
             # Get synonyms
@@ -171,7 +171,7 @@ class QueryExpander:
         
         # Extract potential multi-word phrases (2-3 words)
         words = query.lower().split()
-        phrases = []
+        phrases: list[str] = []
         
         for i in range(len(words) - 1):
             # Two-word phrases
@@ -263,6 +263,15 @@ class QueryExpander:
         return corrected if changed else None
 
 
+class ProcessedQuery(TypedDict):
+    original: str
+    processed: str
+    expansions: list[str]
+    phrases: list[str]
+    corrections: str | None
+    variations: list[str]
+
+
 class SmartQueryProcessor:
     """Advanced query processing with context awareness."""
     
@@ -281,7 +290,7 @@ class SmartQueryProcessor:
         expand: bool = True,
         correct_spelling: bool = True,
         extract_phrases: bool = True
-    ) -> Dict[str, any]:
+    ) -> ProcessedQuery:
         """
         Process query with multiple techniques.
         
@@ -294,7 +303,7 @@ class SmartQueryProcessor:
         Returns:
             Dictionary with processed query information
         """
-        result = {
+        result: ProcessedQuery = {
             "original": query,
             "processed": query,
             "expansions": [],
@@ -388,7 +397,7 @@ class SmartQueryProcessor:
     def reformulate_with_context(
         self, 
         query: str, 
-        conversation_history: List[Dict]
+        conversation_history: list[dict[str, str]]
     ) -> str:
         """
         Reformulate query using conversation context to resolve pronouns and references.
@@ -428,7 +437,7 @@ class SmartQueryProcessor:
             return query
         
         # Extract context from recent messages
-        recent_context = []
+        recent_context: list[str] = []
         for msg in conversation_history[-4:]:  # Look at last 2 exchanges
             if msg["role"] == "user":
                 recent_context.append(f"User asked: {msg['content']}")
@@ -439,9 +448,6 @@ class SmartQueryProcessor:
         
         # Build reformulated query
         if recent_context:
-            # Simple heuristic reformulation
-            context_summary = " ".join(recent_context[-2:])  # Last exchange
-            
             # Try to extract the main topic from recent context
             # Look for nouns in the last user message
             last_user_msg = None
@@ -453,7 +459,7 @@ class SmartQueryProcessor:
             if last_user_msg:
                 # Simple noun extraction (words that are likely topics)
                 words = last_user_msg.split()
-                potential_topics = []
+                potential_topics: list[str] = []
                 for word in words:
                     # Skip common words and keep potential topic words
                     if len(word) > 3 and word.lower() not in [

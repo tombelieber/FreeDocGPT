@@ -1,15 +1,15 @@
 import streamlit as st
-
-from ..config import get_settings
+from ..core import SearchService
+from ..config import Settings, get_settings
 from ..utils import display_ollama_status
 from .i18n import t
 
 
-def render_settings_panel(search_service=None):
+def render_settings_panel(search_service: SearchService | None = None):
     """Render the settings panel with improved UIUX organization."""
     settings = get_settings()
     
-    with st.expander(t("settings.title", "⚙️ Settings"), expanded=False):
+    with st.popover(t("settings.title", "⚙️ Settings"), use_container_width=True):
         # Initialize session state
         if 'chunk_size' not in st.session_state:
             st.session_state.chunk_size = 1200
@@ -254,7 +254,7 @@ def _render_processing_tab():
         """)
 
 
-def _render_models_tab(settings, search_service):
+def _render_models_tab(settings: Settings, search_service: SearchService | None):
     """Render the models configuration tab."""
     
     # Sub-group 1: Setup & Prerequisites
@@ -296,14 +296,14 @@ def _render_models_tab(settings, search_service):
         model_cols = st.columns(2)
         
         with model_cols[0]:
-            embed_model = st.text_input(
+            st.text_input(
                 t("sidebar.embedding_model_input", "🔤 Embedding Model"), 
                 value=settings.embed_model,
                 help="Model used for document embeddings and search"
             )
             
         with model_cols[1]:
-            gen_model = st.text_input(
+            st.text_input(
                 t("sidebar.generation_model_input", "💬 Generation Model"), 
                 value=settings.gen_model,
                 help="Model used for response generation and chat"
@@ -327,57 +327,37 @@ def _render_models_tab(settings, search_service):
         
         from pathlib import Path
         
-        # Load prompt using language-aware logic (same as SearchService)
-        def load_language_aware_prompt():
-            """Load system prompt based on current UI language, falling back to default."""
-            try:
-                from ..ui.i18n import get_locale
-                
-                current_locale = get_locale()
-                
-                # Map locales to prompt file names
-                prompt_files = {
-                    "en": "rag_prompt_en.md",
-                    "zh-Hant": "rag_prompt_zh_hant.md", 
-                    "zh-Hans": "rag_prompt_zh_hans.md",
-                    "es": "rag_prompt_es.md",
-                    "ja": "rag_prompt_ja.md"
-                }
-                
-                # Get the appropriate prompt file for current language
-                prompt_filename = prompt_files.get(current_locale, "rag_prompt_en.md")
-                
-                # Try language-specific prompt first
-                repo_root = Path(__file__).resolve().parents[2]
-                candidate = repo_root / prompt_filename
-                
-                if candidate.exists() and candidate.is_file():
-                    content = candidate.read_text(encoding="utf-8").strip()
-                    if content:
-                        return content
-                
-                # Fallback to configured path (backward compatibility)
-                prompt_path = settings.system_prompt_path
-                fallback_candidate = Path(prompt_path)
-                if not fallback_candidate.is_absolute():
-                    fallback_candidate = repo_root / fallback_candidate
-                    
-                if fallback_candidate.exists() and fallback_candidate.is_file():
-                    content = fallback_candidate.read_text(encoding="utf-8").strip()
-                    if content:
-                        return content
-                        
-            except Exception:
-                pass
-            return ""
-        
-        # Initialize session state for custom prompt
-        if 'custom_system_prompt' not in st.session_state:
-            st.session_state.custom_system_prompt = load_language_aware_prompt()
-        
-        # Check if language changed and reload prompt accordingly
-        from ..ui.i18n import get_locale
+        from .i18n import get_locale
+
         current_locale = get_locale()
+        prompt_files = {
+            "en": "rag_prompt_en.md",
+            "zh-Hant": "rag_prompt_zh_hant.md",
+            "zh-Hans": "rag_prompt_zh_hans.md",
+            "es": "rag_prompt_es.md",
+            "ja": "rag_prompt_ja.md",
+        }
+        repo_root = Path(__file__).resolve().parents[2]
+        prompt_filename = prompt_files.get(current_locale, "rag_prompt_en.md")
+        target_file = repo_root / prompt_filename
+        fallback = repo_root / settings.system_prompt_path
+        candidate = target_file if target_file.is_file() else fallback
+
+        def load_language_aware_prompt() -> str:
+            """Use the same file for the preview and initial editor content."""
+            for path in (target_file, fallback):
+                if path.is_file():
+                    try:
+                        content = path.read_text(encoding="utf-8").strip()
+                    except (OSError, UnicodeError):
+                        continue
+                    if content:
+                        return content
+            return ""
+
+        if "custom_system_prompt" not in st.session_state:
+            st.session_state.custom_system_prompt = load_language_aware_prompt()
+
         if 'last_prompt_locale' not in st.session_state:
             st.session_state.last_prompt_locale = current_locale
         elif st.session_state.last_prompt_locale != current_locale:
@@ -410,20 +390,6 @@ def _render_models_tab(settings, search_service):
             with col1:
                 if st.button(t("settings.save_changes", "💾 Save Changes"), type="primary", use_container_width=True):
                     try:
-                        # Save to the appropriate language-specific file
-                        current_locale = get_locale()
-                        prompt_files = {
-                            "en": "rag_prompt_en.md",
-                            "zh-Hant": "rag_prompt_zh_hant.md", 
-                            "zh-Hans": "rag_prompt_zh_hans.md",
-                            "es": "rag_prompt_es.md",
-                            "ja": "rag_prompt_ja.md"
-                        }
-                        
-                        prompt_filename = prompt_files.get(current_locale, "rag_prompt_en.md")
-                        repo_root = Path(__file__).resolve().parents[2]
-                        target_file = repo_root / prompt_filename
-                        
                         # Write the edited prompt to language-specific file
                         target_file.write_text(edited_prompt, encoding="utf-8")
                         st.session_state.custom_system_prompt = edited_prompt
@@ -432,9 +398,9 @@ def _render_models_tab(settings, search_service):
                         if search_service is not None:
                             search_service.reload_system_prompt()
                         
-                        st.success(f"✅ System prompt saved to {prompt_filename} and reloaded!")
+                        st.success(t("settings.saved_prompt", "✅ System prompt saved to {filename} and reloaded!", filename=prompt_filename))
                     except Exception as e:
-                        st.error(f"❌ Error saving prompt: {str(e)}")
+                        st.error(t("settings.save_prompt_error", "❌ Error saving prompt: {error}", error=e))
             
             with col2:
                 if st.button(t("settings.reset", "🔄 Reset"), use_container_width=True):
@@ -447,12 +413,12 @@ def _render_models_tab(settings, search_service):
                             # Also reload search service prompt to ensure it picks up the reset
                             if search_service is not None:
                                 search_service.reload_system_prompt()
-                            st.success(f"✅ Prompt reset to {current_locale} language default")
+                            st.success(t("settings.reset_prompt", "✅ Prompt reset to {locale} language default", locale=current_locale))
                         else:
-                            st.warning(f"⚠️ No prompt file found for language: {current_locale}")
+                            st.warning(t("settings.missing_prompt", "⚠️ No prompt file found for language: {locale}", locale=current_locale))
                         st.rerun()
                     except Exception as e:
-                        st.error(f"❌ Error resetting: {str(e)}")
+                        st.error(t("settings.reset_prompt_error", "❌ Error resetting: {error}", error=e))
             
             with col3:
                 if st.button(t("settings.reload", "🔁 Reload"), use_container_width=True):
@@ -461,7 +427,7 @@ def _render_models_tab(settings, search_service):
                             search_service.reload_system_prompt()
                             st.success(t("settings.system_prompt_reloaded", "✅ System prompt service reloaded"))
                         except Exception as e:
-                            st.error(f"❌ Failed to reload: {str(e)}")
+                            st.error(t("settings.reload_prompt_error", "❌ Failed to reload: {error}", error=e))
                     else:
                         st.info(t("settings.service_not_available", "⚠️ Search service not available"))
         
@@ -493,11 +459,11 @@ def _render_models_tab(settings, search_service):
                 else:
                     st.warning(t("settings.prompt_not_found", "⚠️ Prompt file not found; using default built-in prompt."))
             except Exception as e:
-                st.warning(f"⚠️ Could not read prompt file: {e}")
+                st.warning(t("settings.prompt_read_error", "⚠️ Could not read prompt file: {error}", error=e))
     
     # Sub-group 4: Model Performance Tips
-    with st.expander("🚀 Performance & Optimization Tips", expanded=False):
-        st.markdown("""
+    with st.expander(t("settings.model_tips", "🚀 Performance & Optimization Tips"), expanded=False):
+        st.markdown(t("settings.model_selection", """
         #### 💡 Model Selection Tips
         
         **Embedding Models:**
@@ -514,10 +480,10 @@ def _render_models_tab(settings, search_service):
         - Keep Ollama service running continuously
         - Use smaller models for faster responses
         - Monitor system resources during heavy usage
-        """)
+        """))
 
 
-def _render_interface_tab(settings):
+def _render_interface_tab(settings: Settings):
     """Render the interface customization tab."""
     
     # Sub-group 1: Notification Settings
@@ -527,9 +493,9 @@ def _render_interface_tab(settings):
         
         # Sound notification toggle
         completion_sound = st.checkbox(
-            "🔊 Play sound when response completes",
+            t("settings.response_sound", "🔊 Play sound when response completes"),
             value=st.session_state.get('enable_completion_sound', settings.enable_completion_sound),
-            help="Play a notification sound when AI finishes generating a response"
+            help=t("settings.sound_help", "Play a notification sound when AI finishes generating a response")
         )
         
         # Update session state
@@ -537,7 +503,7 @@ def _render_interface_tab(settings):
         
         # Visual feedback settings (placeholder for future)
         st.checkbox(
-            "✨ Show visual completion indicator", 
+            t("settings.visual_indicator", "✨ Show visual completion indicator"),
             value=True, 
             disabled=True,
             help=t("settings.coming_soon_visual_completion", "Coming soon: Visual indicators for response completion")
@@ -582,7 +548,7 @@ def _render_interface_tab(settings):
         
         with behavior_cols[0]:
             st.checkbox(
-                "🏃 Auto-scroll to latest message",
+                t("settings.auto_scroll", "🏃 Auto-scroll to latest message"),
                 value=True,
                 disabled=True,
                 help=t("settings.coming_soon_auto_scroll", "Coming soon: Auto-scroll behavior control")
@@ -590,7 +556,7 @@ def _render_interface_tab(settings):
             
         with behavior_cols[1]:
             st.checkbox(
-                "💾 Auto-save chat history",
+                t("settings.auto_save", "💾 Auto-save chat history"),
                 value=True,
                 disabled=True,
                 help=t("settings.coming_soon_auto_save", "Coming soon: Automatic chat history saving")
@@ -599,33 +565,33 @@ def _render_interface_tab(settings):
     st.divider()
     
     # Sub-group 4: Advanced Interface Options
-    with st.expander("🚀 Coming Soon - Advanced Options", expanded=False):
+    with st.expander(t("settings.advanced_options", "🚀 Coming Soon - Advanced Options"), expanded=False):
         st.markdown(t("settings.planned_features_title", "#### 🎯 Planned Interface Features"))
         
         feature_cols = st.columns(2)
         
         with feature_cols[0]:
-            st.markdown("""
+            st.markdown(t("settings.visual_customization", """
             **🎨 Visual Customization:**
             - 🌙 Dark/Light theme toggle
             - 🎨 Custom color schemes
             - 📱 Mobile-responsive layouts
             - 🖼️ Background customization
-            """)
+            """))
             
         with feature_cols[1]:
-            st.markdown("""
+            st.markdown(t("settings.interaction_features", """
             **⚡ Interaction Features:**
             - ⌨️ Keyboard shortcuts
             - 📋 Quick action buttons  
             - 🔍 Enhanced search UI
             - 📊 Usage statistics display
-            """)
+            """))
         
         st.info(t("settings.want_specific_feature", "💡 **Want a specific feature?** These will be added based on user feedback and usage patterns."))
     
     # Sub-group 5: Current Session Info
-    with st.expander("📊 Current Session Information", expanded=False):
+    with st.expander(t("settings.current_session", "📊 Current Session Information"), expanded=False):
         st.markdown(t("settings.session_details_title", "#### 🔍 Session Details"))
         
         session_cols = st.columns(3)
